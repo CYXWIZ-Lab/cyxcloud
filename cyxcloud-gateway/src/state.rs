@@ -328,9 +328,13 @@ impl AppState {
             meta.ensure_user(owner)
                 .await
                 .map_err(|e| S3Error::Internal(e.to_string()))?;
-            meta.create_bucket(name, owner)
-                .await
-                .map_err(|e| S3Error::Internal(e.to_string()))?;
+            if let Err(e) = meta.create_bucket(name, owner).await {
+                // Another request created it between the check and the insert: it exists, as wanted.
+                if self.bucket_created_meanwhile(name).await {
+                    return Ok(());
+                }
+                return Err(S3Error::Internal(e.to_string()));
+            }
             info!(bucket = name, owner = %owner, "Bucket created (database)");
             return Ok(());
         }
@@ -356,9 +360,13 @@ impl AppState {
             meta.ensure_user(owner)
                 .await
                 .map_err(|e| S3Error::Internal(e.to_string()))?;
-            meta.create_bucket(name, owner)
-                .await
-                .map_err(|e| S3Error::Internal(e.to_string()))?;
+            if let Err(e) = meta.create_bucket(name, owner).await {
+                // Another request created it between the check and the insert (the name is unique).
+                if self.bucket_created_meanwhile(name).await {
+                    return Err(S3Error::BucketAlreadyExists(name.to_string()));
+                }
+                return Err(S3Error::Internal(e.to_string()));
+            }
 
             info!(bucket = name, owner = %owner, "Bucket created (database)");
             Ok(())
@@ -366,6 +374,15 @@ impl AppState {
             Err(S3Error::Internal(
                 "No storage backend available".to_string(),
             ))
+        }
+    }
+
+    /// After a failed insert: true when the bucket exists now, so the insert lost a race with
+    /// another request creating the same name, rather than failing for another reason.
+    async fn bucket_created_meanwhile(&self, name: &str) -> bool {
+        match self.metadata {
+            Some(ref meta) => matches!(meta.get_bucket(name).await, Ok(Some(_))),
+            None => false,
         }
     }
 
