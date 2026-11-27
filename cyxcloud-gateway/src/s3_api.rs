@@ -416,15 +416,17 @@ async fn list_objects(
         )
         .await?;
 
+    let (objects, common_prefixes) = group_by_delimiter(objects, &prefix, delimiter.as_deref());
+
     // Build response
     let response = ListObjectsV2Response {
         name: bucket,
         prefix: Some(prefix),
         max_keys,
         is_truncated,
-        key_count: objects.len() as i32,
+        key_count: (objects.len() + common_prefixes.len()) as i32,
         contents: objects,
-        common_prefixes: Vec::new(), // TODO: Implement delimiter handling
+        common_prefixes,
         continuation_token: query.continuation_token,
         next_continuation_token: next_token,
     };
@@ -434,6 +436,36 @@ async fn list_objects(
         [(header::CONTENT_TYPE, "application/xml")],
         response.to_xml(),
     ))
+}
+
+/// S3 listing with a delimiter: a key whose part after `prefix` contains the
+/// delimiter is not listed itself; it is summed up as one common prefix
+/// ("folder"), `prefix` + the part up to and including the delimiter, listed
+/// once. Without a delimiter (or an empty one) every object is listed.
+fn group_by_delimiter(
+    objects: Vec<ObjectInfo>,
+    prefix: &str,
+    delimiter: Option<&str>,
+) -> (Vec<ObjectInfo>, Vec<String>) {
+    let Some(delimiter) = delimiter.filter(|d| !d.is_empty()) else {
+        return (objects, Vec::new());
+    };
+    let mut contents = Vec::new();
+    let mut common_prefixes: Vec<String> = Vec::new();
+    for object in objects {
+        let rest = object.key.strip_prefix(prefix).unwrap_or(&object.key);
+        match rest.find(delimiter) {
+            Some(at) => {
+                let folder = format!("{}{}", prefix, &rest[..at + delimiter.len()]);
+                if !common_prefixes.contains(&folder) {
+                    common_prefixes.push(folder);
+                }
+            }
+            None => contents.push(object),
+        }
+    }
+    common_prefixes.sort();
+    (contents, common_prefixes)
 }
 
 // =============================================================================
@@ -625,6 +657,57 @@ pub struct ObjectMetadata {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn object(key: &str) -> ObjectInfo {
+        ObjectInfo {
+            key: key.to_string(),
+            last_modified: String::new(),
+            etag: String::new(),
+            size: 1,
+            storage_class: "STANDARD".to_string(),
+        }
+    }
+
+    fn keys(objects: &[ObjectInfo]) -> Vec<&str> {
+        objects.iter().map(|o| o.key.as_str()).collect()
+    }
+
+    #[test]
+    fn a_delimiter_groups_deeper_keys_into_folders() {
+        let all = vec![
+            object("a.txt"),
+            object("data/"),
+            object("data/x.csv"),
+            object("data/deep/y.csv"),
+            object("models/m.bin"),
+        ];
+        let (files, folders) = group_by_delimiter(all, "", Some("/"));
+        assert_eq!(keys(&files), vec!["a.txt"]);
+        assert_eq!(folders, vec!["data/", "models/"]);
+    }
+
+    #[test]
+    fn inside_a_folder_subfolders_are_grouped() {
+        let all = vec![
+            object("data/"),
+            object("data/x.csv"),
+            object("data/deep/y.csv"),
+        ];
+        let (files, folders) = group_by_delimiter(all, "data/", Some("/"));
+        // The marker "data/" has nothing after the prefix: it is listed as the folder's own (empty) key.
+        assert_eq!(keys(&files), vec!["data/", "data/x.csv"]);
+        assert_eq!(folders, vec!["data/deep/"]);
+    }
+
+    #[test]
+    fn without_a_delimiter_everything_is_listed() {
+        let all = vec![object("a.txt"), object("data/x.csv")];
+        let (files, folders) = group_by_delimiter(all, "", None);
+        assert_eq!(keys(&files), vec!["a.txt", "data/x.csv"]);
+        assert!(folders.is_empty());
+        let (files, _) = group_by_delimiter(vec![object("data/x.csv")], "", Some(""));
+        assert_eq!(keys(&files), vec!["data/x.csv"]);
+    }
 
     #[test]
     fn test_parse_range_header() {

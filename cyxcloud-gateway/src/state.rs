@@ -1380,10 +1380,16 @@ impl AppState {
                 .await
                 .map_err(|e| S3Error::Internal(e.to_string()))?;
 
+            // Stored paths are "<bucket>/<key>"; clients name objects by key.
+            let in_bucket = format!("{}/", bucket);
             let objects: Vec<ObjectInfo> = files
                 .into_iter()
                 .map(|f| ObjectInfo {
-                    key: f.path.clone(),
+                    key: f
+                        .path
+                        .strip_prefix(&in_bucket)
+                        .unwrap_or(&f.path)
+                        .to_string(),
                     last_modified: f.created_at.to_rfc3339(),
                     etag: hex::encode(&f.content_hash),
                     size: f.size_bytes as u64,

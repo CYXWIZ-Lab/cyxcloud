@@ -670,7 +670,10 @@ impl Database {
         Ok(result)
     }
 
-    /// List files in a bucket
+    /// List files in a bucket, optionally only the keys that start with
+    /// `prefix`. A file's `path` is stored as `<bucket>/<key>`, so the prefix
+    /// is matched after the bucket name, and literally (`%` and `_` in it are
+    /// not wildcards).
     pub async fn list_files_in_bucket(
         &self,
         bucket: &str,
@@ -682,13 +685,17 @@ impl Database {
             sqlx::query_as::<_, File>(
                 r#"
                 SELECT * FROM files
-                WHERE bucket = $1 AND path LIKE $2 AND deleted_at IS NULL
+                WHERE bucket = $1 AND path LIKE $2 ESCAPE '\' AND deleted_at IS NULL
                 ORDER BY path
                 LIMIT $3 OFFSET $4
                 "#,
             )
             .bind(bucket)
-            .bind(format!("{}%", prefix))
+            .bind(format!(
+                "{}/{}%",
+                like_literal(bucket),
+                like_literal(prefix)
+            ))
             .bind(limit)
             .bind(offset)
             .fetch_all(&self.pool)
@@ -2185,5 +2192,29 @@ mod tests {
         assert_eq!(config.drain_threshold.as_secs(), 4 * 60 * 60);
         assert_eq!(config.remove_threshold.as_secs(), 7 * 24 * 60 * 60);
         assert_eq!(config.recovery_quarantine.as_secs(), 5 * 60);
+    }
+}
+
+/// `text` as a LIKE pattern that matches it literally (with `ESCAPE '\'`).
+fn like_literal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod like_literal_tests {
+    use super::like_literal;
+
+    #[test]
+    fn wildcards_and_backslashes_are_escaped() {
+        assert_eq!(like_literal("data/set_1%"), r"data/set\_1\%");
+        assert_eq!(like_literal(r"a\b"), r"a\\b");
+        assert_eq!(like_literal("user-1/plain/"), "user-1/plain/");
     }
 }
