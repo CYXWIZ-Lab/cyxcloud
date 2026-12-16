@@ -283,6 +283,22 @@ impl NodeClient {
         }
     }
 
+    /// Delete a shard from a storage node; Ok(false) when it had none
+    pub async fn delete_chunk(
+        &self,
+        node_address: &str,
+        chunk_id: &[u8],
+    ) -> Result<bool, NodeClientError> {
+        let mut client = self.get_connection(node_address).await?;
+        let request = cyxcloud_protocol::chunk::DeleteChunkRequest {
+            chunk_id: chunk_id.to_vec(),
+        };
+        let response = client
+            .delete_chunk(self.authorized(node_address, request).await)
+            .await?;
+        Ok(response.into_inner().deleted)
+    }
+
     /// Store a chunk on multiple nodes for redundancy
     pub async fn store_chunk_replicated(
         &self,

@@ -48,6 +48,9 @@ pub struct GatewayConfig {
     /// How long to keep retrying the metadata database at start-up before
     /// giving up. A gateway with a database URL never runs from memory.
     pub database_connect_wait: std::time::Duration,
+
+    /// The storage master key (files are sealed before they reach the nodes)
+    pub storage_key: Option<crate::storage_key::MasterKey>,
 }
 
 impl Default for GatewayConfig {
@@ -57,6 +60,7 @@ impl Default for GatewayConfig {
             redis_url: None,
             use_memory_storage: true, // Default to memory for easy development
             database_connect_wait: std::time::Duration::from_secs(60),
+            storage_key: None,
         }
     }
 }
@@ -75,6 +79,7 @@ impl GatewayConfig {
             redis_url: None,
             use_memory_storage: false,
             database_connect_wait: std::time::Duration::from_secs(60),
+            storage_key: None,
         }
     }
 
@@ -91,6 +96,7 @@ impl GatewayConfig {
             redis_url,
             use_memory_storage: use_memory,
             database_connect_wait: std::time::Duration::from_secs(60),
+            storage_key: None,
         }
     }
 }
@@ -117,6 +123,10 @@ pub struct AppState {
 
     /// Whether using memory storage
     use_memory: bool,
+
+    /// The storage master key: files are sealed before they reach the
+    /// nodes when it is set (--storage-key)
+    storage_key: Option<Arc<crate::storage_key::MasterKey>>,
 }
 
 /// Why a stored file cannot be served: which chunk, and the reason.
@@ -140,6 +150,57 @@ pub struct PutOutcome {
     pub etag: String,
     /// The file record, when the gateway has a metadata store.
     pub file_id: Option<Uuid>,
+}
+
+/// A shard a node accepted: what its chunk row and location row record.
+#[derive(Debug, Clone)]
+pub struct SentShard {
+    pub shard_id: Vec<u8>,
+    pub chunk_index: i32,
+    pub shard_index: i32,
+    pub is_parity: bool,
+    pub size_bytes: i32,
+    pub node_address: String,
+}
+
+/// Records the shards `sent` for generation `generation` of file `file_id`
+/// (a chunk row and a location row each). Returns how many shards of each
+/// chunk are stored and recorded; a shard whose row could not be written
+/// does not count (nobody could find it).
+pub(crate) async fn record_shards(
+    meta: &MetadataService,
+    nodes: &[cyxcloud_metadata::Node],
+    file_id: Uuid,
+    generation: i32,
+    chunk_count: usize,
+    sent: &[SentShard],
+) -> Vec<usize> {
+    let mut per_chunk = vec![0usize; chunk_count];
+    for shard in sent {
+        let create_chunk = CreateChunk {
+            chunk_id: shard.shard_id.clone(),
+            file_id,
+            generation,
+            chunk_index: shard.chunk_index,
+            shard_index: shard.shard_index,
+            is_parity: shard.is_parity,
+            size_bytes: shard.size_bytes,
+            replication_factor: crate::rebalancer_daemon::SHARD_COPIES as i32,
+        };
+        if let Err(e) = meta.register_chunk(create_chunk).await {
+            warn!(error = %e, "Failed to register chunk in database");
+            continue;
+        }
+        if let Some(node) = nodes.iter().find(|n| n.grpc_address == shard.node_address) {
+            if let Err(e) = meta.record_chunk_location(&shard.shard_id, node.id).await {
+                warn!(error = %e, "Failed to record shard location");
+            }
+        }
+        if let Some(n) = per_chunk.get_mut(shard.chunk_index as usize) {
+            *n += 1;
+        }
+    }
+    per_chunk
 }
 
 /// Bucket state for in-memory storage
@@ -167,6 +228,7 @@ impl AppState {
             memory_buckets: RwLock::new(HashMap::new()),
             memory_bytes_used: std::sync::atomic::AtomicUsize::new(0),
             use_memory: true,
+            storage_key: None,
         }
     }
 
@@ -249,7 +311,13 @@ impl AppState {
             memory_buckets: RwLock::new(HashMap::new()),
             memory_bytes_used: std::sync::atomic::AtomicUsize::new(0),
             use_memory,
+            storage_key: config.storage_key.map(Arc::new),
         })
+    }
+
+    /// The storage master key, when files are sealed before the nodes
+    pub fn storage_key(&self) -> Option<&crate::storage_key::MasterKey> {
+        self.storage_key.as_deref()
     }
 
     /// Get metadata service reference
@@ -558,8 +626,7 @@ impl AppState {
         // Use metadata service + node storage with erasure coding
         if let Some(ref meta) = self.metadata {
             // Get bucket info
-            let bucket_info = meta
-                .get_bucket(bucket)
+            meta.get_bucket(bucket)
                 .await
                 .map_err(|e| S3Error::Internal(e.to_string()))?
                 .ok_or_else(|| S3Error::NoSuchBucket(bucket.to_string()))?;
@@ -576,39 +643,39 @@ impl AppState {
                 return Err(S3Error::Internal("No storage nodes available".to_string()));
             }
 
-            // Create placement engine for smart node selection
-            let placement_config = PlacementConfig::default();
-            let placement_engine = PlacementEngine::new(placement_config);
-
-            // Convert nodes to PlacementNodes for the engine
-            let placement_nodes: Vec<PlacementNode> =
-                nodes.iter().map(PlacementNode::from_node).collect();
-
-            // Create file record
+            // The record keeps the hash and size of the bytes the client sent
+            // (what every client checks); the nodes get them sealed when the
+            // gateway has a storage key.
             let file_id = Uuid::new_v4();
             let content_hash = cyxcloud_core::ContentHash::compute(&data);
+            let plain_len = data.len();
+            let for_nodes =
+                crate::storage_key::for_nodes(self.storage_key.as_deref(), file_id, data)
+                    .map_err(|e| S3Error::Internal(format!("could not seal the file: {}", e)))?;
+            let (wrapped_key, key_id) = match &for_nodes.stored_as {
+                crate::storage_key::StoredAs::Plain => (None, None),
+                crate::storage_key::StoredAs::Sealed {
+                    wrapped_key,
+                    key_id,
+                } => (Some(wrapped_key.clone()), Some(key_id.clone())),
+            };
 
-            // Create erasure encoder (10 data + 4 parity = 14 shards)
-            let erasure_encoder = ErasureEncoder::new().map_err(|e| {
-                S3Error::Internal(format!("Failed to create erasure encoder: {}", e))
-            })?;
-
-            // Split data into chunks
-            let chunks = split_into_chunks(&data, DEFAULT_CHUNK_SIZE, Some(file_id))
+            // Split the stored bytes into chunks
+            let chunks = split_into_chunks(&for_nodes.bytes, DEFAULT_CHUNK_SIZE, Some(file_id))
                 .map_err(|e| S3Error::Internal(e.to_string()))?;
-
             let chunk_count = chunks.len();
-            let total_shards = chunk_count * TOTAL_SHARDS;
 
             info!(
                 bucket = bucket,
                 key = key,
-                size = data.len(),
+                size = plain_len,
+                stored_size = for_nodes.bytes.len(),
+                encryption = for_nodes.stored_as.encryption(),
                 chunks = chunk_count,
-                total_shards = total_shards,
+                total_shards = chunk_count * TOTAL_SHARDS,
                 "Storing object with {} chunks ({} total shards using {}/{} erasure coding)",
                 chunk_count,
-                total_shards,
+                chunk_count * TOTAL_SHARDS,
                 DATA_SHARDS,
                 PARITY_SHARDS
             );
@@ -619,7 +686,7 @@ impl AppState {
                 name: key.split('/').last().unwrap_or(key).to_string(),
                 path: format!("{}/{}", bucket, key),
                 content_hash: content_hash.as_bytes().to_vec(),
-                size_bytes: data.len() as i64,
+                size_bytes: plain_len as i64,
                 chunk_count: chunk_count as i32,
                 data_shards: DATA_SHARDS as i32,
                 parity_shards: PARITY_SHARDS as i32,
@@ -628,201 +695,27 @@ impl AppState {
                 bucket: Some(bucket.to_string()),
                 content_type: Some(content_type.to_string()),
                 metadata: None,
+                encryption: for_nodes.stored_as.encryption().to_string(),
+                wrapped_key,
+                key_id,
             };
             let file = meta
                 .register_file(create_file)
                 .await
                 .map_err(|e| S3Error::Internal(e.to_string()))?;
+            let encrypted = for_nodes.stored_as != crate::storage_key::StoredAs::Plain;
+            drop(for_nodes);
 
             debug!(file_id = %file.id, "File record created, now storing shards");
 
-            // Track shards stored (and recorded) per chunk: every chunk needs
-            // DATA_SHARDS of them to be readable
-            let mut shards_stored = 0;
-            let mut failed_shards = 0;
-            let mut stored_per_chunk = vec![0usize; chunk_count];
-
-            // Process each chunk with erasure coding
-            for chunk in &chunks {
-                let chunk_id = chunk.metadata.id.as_bytes();
-
-                // Encode chunk into shards using erasure coding
-                // For large chunks (> 1MB), use parallel encoding
-                let shards = if chunk.data.len() > 1024 * 1024 {
-                    erasure_encoder.encode_parallel(&chunk.data)
-                } else {
-                    erasure_encoder.encode(&chunk.data)
-                }
-                .map_err(|e| S3Error::Internal(format!("Erasure encoding failed: {}", e)))?;
-
-                debug!(
-                    chunk_index = chunk.metadata.index,
-                    chunk_size = chunk.data.len(),
-                    shard_count = shards.len(),
-                    "Encoded chunk into {} shards",
-                    shards.len()
-                );
-
-                // Use PlacementEngine to select nodes for shard distribution
-                // Each shard needs 1 replica (erasure coding provides redundancy)
-                let placement_decisions = placement_engine.select_nodes(
-                    &placement_nodes,
-                    shards.len(), // Number of shards to place
-                    1,            // 1 replica per shard (erasure coding handles redundancy)
-                    None,         // No origin preference
-                );
-
-                // Distribute shards to selected nodes
-                for (shard, decision) in shards.iter().zip(placement_decisions.iter()) {
-                    if decision.nodes.is_empty() {
-                        warn!(
-                            shard_index = shard.index,
-                            "No nodes available for shard, skipping"
-                        );
-                        failed_shards += 1;
-                        continue;
-                    }
-
-                    // Create shard-specific chunk ID by hashing the shard data
-                    // This satisfies content-addressing: shard_id = hash(shard_data)
-                    // which the storage node validates before storing
-                    let shard_id = ContentHash::compute(&shard.data).as_bytes().to_vec();
-
-                    // Create metadata for this shard
-                    let shard_meta = ChunkMeta {
-                        size: shard.data.len() as u64,
-                        index: chunk.metadata.index,
-                        total_chunks: chunk.metadata.total_chunks,
-                        parent_id: chunk.metadata.parent_id,
-                        created_at: chunk.metadata.created_at,
-                        encrypted: chunk.metadata.encrypted,
-                        shard_index: Some(shard.index as u32),
-                    };
-
-                    // Get target node address
-                    let target_node = &decision.nodes[0];
-
-                    // Store shard on the selected node
-                    match self
-                        .node_client
-                        .store_chunk(
-                            &target_node.grpc_address,
-                            &shard_id,
-                            shard.data.clone(),
-                            Some(shard_meta.clone()),
-                        )
-                        .await
-                    {
-                        Ok(()) => {
-                            debug!(
-                                chunk_index = chunk.metadata.index,
-                                shard_index = shard.index,
-                                node = %target_node.grpc_address,
-                                is_parity = shard.is_parity,
-                                "Shard stored successfully"
-                            );
-
-                            // Register chunk in chunks table
-                            let create_chunk = CreateChunk {
-                                chunk_id: shard_id.clone(),
-                                file_id,
-                                chunk_index: chunk.metadata.index as i32,
-                                shard_index: shard.index as i32,
-                                is_parity: shard.is_parity,
-                                size_bytes: shard.data.len() as i32,
-                                replication_factor: crate::rebalancer_daemon::SHARD_COPIES as i32,
-                            };
-                            if let Err(e) = meta.register_chunk(create_chunk).await {
-                                // a shard nobody can find is not stored
-                                warn!(error = %e, "Failed to register chunk in database");
-                                failed_shards += 1;
-                                continue;
-                            }
-
-                            // Record shard location in metadata
-                            if let Some(node) = nodes
-                                .iter()
-                                .find(|n| n.grpc_address == target_node.grpc_address)
-                            {
-                                if let Err(e) = meta.record_chunk_location(&shard_id, node.id).await
-                                {
-                                    warn!(error = %e, "Failed to record shard location");
-                                }
-                            }
-                            shards_stored += 1;
-                            if let Some(n) = stored_per_chunk.get_mut(chunk.metadata.index as usize)
-                            {
-                                *n += 1;
-                            }
-                        }
-                        Err(e) => {
-                            warn!(
-                                error = %e,
-                                chunk_index = chunk.metadata.index,
-                                shard_index = shard.index,
-                                "Failed to store shard on primary node, trying backup"
-                            );
-
-                            // Try to store on any other available node
-                            let mut stored = false;
-                            for backup_node in placement_nodes.iter() {
-                                if backup_node.grpc_address == target_node.grpc_address {
-                                    continue;
-                                }
-
-                                if let Ok(()) = self
-                                    .node_client
-                                    .store_chunk(
-                                        &backup_node.grpc_address,
-                                        &shard_id,
-                                        shard.data.clone(),
-                                        Some(shard_meta.clone()),
-                                    )
-                                    .await
-                                {
-                                    // Register chunk in chunks table
-                                    let create_chunk = CreateChunk {
-                                        chunk_id: shard_id.clone(),
-                                        file_id,
-                                        chunk_index: chunk.metadata.index as i32,
-                                        shard_index: shard.index as i32,
-                                        is_parity: shard.is_parity,
-                                        size_bytes: shard.data.len() as i32,
-                                        replication_factor: crate::rebalancer_daemon::SHARD_COPIES as i32,
-                                    };
-                                    if let Err(e) = meta.register_chunk(create_chunk).await {
-                                        warn!(error = %e, "Failed to register chunk in database (backup node)");
-                                        break;
-                                    }
-
-                                    if let Some(node) = nodes
-                                        .iter()
-                                        .find(|n| n.grpc_address == backup_node.grpc_address)
-                                    {
-                                        if let Err(e) =
-                                            meta.record_chunk_location(&shard_id, node.id).await
-                                        {
-                                            warn!(error = %e, "Failed to record shard location (backup node)");
-                                        }
-                                    }
-                                    shards_stored += 1;
-                                    if let Some(n) =
-                                        stored_per_chunk.get_mut(chunk.metadata.index as usize)
-                                    {
-                                        *n += 1;
-                                    }
-                                    stored = true;
-                                    break;
-                                }
-                            }
-
-                            if !stored {
-                                failed_shards += 1;
-                            }
-                        }
-                    }
-                }
-            }
+            let placement_nodes: Vec<PlacementNode> =
+                nodes.iter().map(PlacementNode::from_node).collect();
+            let sent = self
+                .send_shards(&placement_nodes, &chunks, encrypted)
+                .await?;
+            drop(chunks);
+            let stored_per_chunk =
+                record_shards(meta, &nodes, file.id, 0, chunk_count, &sent).await;
 
             // Every chunk needs DATA_SHARDS stored and recorded shards; a total
             // across chunks can hide one chunk that cannot be read back
@@ -835,8 +728,6 @@ impl AppState {
                     chunk = short_chunk,
                     have = *have,
                     need = DATA_SHARDS,
-                    shards_stored = shards_stored,
-                    failed = failed_shards,
                     "Insufficient shards stored; the file is not kept"
                 );
                 // no half-stored file in listings
@@ -861,13 +752,12 @@ impl AppState {
                 key = key,
                 file_id = %file.id,
                 etag = %etag,
-                shards_stored = shards_stored,
-                failed_shards = failed_shards,
+                shards_stored = stored_per_chunk.iter().sum::<usize>(),
                 "Object stored successfully with erasure coding"
             );
 
             // Publish event
-            self.publish_file_created(bucket, key, data.len() as u64)
+            self.publish_file_created(bucket, key, plain_len as u64)
                 .await;
 
             return Ok(PutOutcome {
@@ -879,6 +769,116 @@ impl AppState {
         Err(S3Error::Internal(
             "No storage backend available".to_string(),
         ))
+    }
+
+    /// Erasure-codes each chunk into 10 + 4 shards and stores every shard on
+    /// the node the placement engine picks (another node if that one fails).
+    /// Returns the shards that were stored and where; nothing is recorded in
+    /// the database here.
+    pub(crate) async fn send_shards(
+        &self,
+        placement_nodes: &[PlacementNode],
+        chunks: &[cyxcloud_core::Chunk],
+        encrypted: bool,
+    ) -> S3Result<Vec<SentShard>> {
+        let erasure_encoder = ErasureEncoder::new()
+            .map_err(|e| S3Error::Internal(format!("Failed to create erasure encoder: {}", e)))?;
+        let placement_engine = PlacementEngine::new(PlacementConfig::default());
+        let mut sent = Vec::with_capacity(chunks.len() * TOTAL_SHARDS);
+
+        for chunk in chunks {
+            // Encode chunk into shards using erasure coding
+            // For large chunks (> 1MB), use parallel encoding
+            let shards = if chunk.data.len() > 1024 * 1024 {
+                erasure_encoder.encode_parallel(&chunk.data)
+            } else {
+                erasure_encoder.encode(&chunk.data)
+            }
+            .map_err(|e| S3Error::Internal(format!("Erasure encoding failed: {}", e)))?;
+
+            debug!(
+                chunk_index = chunk.metadata.index,
+                chunk_size = chunk.data.len(),
+                shard_count = shards.len(),
+                "Encoded chunk into {} shards",
+                shards.len()
+            );
+
+            // Each shard needs 1 replica (erasure coding provides redundancy)
+            let placement_decisions =
+                placement_engine.select_nodes(placement_nodes, shards.len(), 1, None);
+
+            for (shard, decision) in shards.iter().zip(placement_decisions.iter()) {
+                if decision.nodes.is_empty() {
+                    warn!(
+                        shard_index = shard.index,
+                        "No nodes available for shard, skipping"
+                    );
+                    continue;
+                }
+
+                // shard_id = hash(shard bytes), which the storage node
+                // validates before storing
+                let shard_id = ContentHash::compute(&shard.data).as_bytes().to_vec();
+                let shard_meta = ChunkMeta {
+                    size: shard.data.len() as u64,
+                    index: chunk.metadata.index,
+                    total_chunks: chunk.metadata.total_chunks,
+                    parent_id: chunk.metadata.parent_id,
+                    created_at: chunk.metadata.created_at,
+                    encrypted,
+                    shard_index: Some(shard.index as u32),
+                };
+
+                // The chosen node first, then any other
+                let target = &decision.nodes[0].grpc_address;
+                let candidates = std::iter::once(target).chain(
+                    placement_nodes
+                        .iter()
+                        .map(|n| &n.grpc_address)
+                        .filter(|a| *a != target),
+                );
+                for address in candidates {
+                    match self
+                        .node_client
+                        .store_chunk(
+                            address,
+                            &shard_id,
+                            shard.data.clone(),
+                            Some(shard_meta.clone()),
+                        )
+                        .await
+                    {
+                        Ok(()) => {
+                            debug!(
+                                chunk_index = chunk.metadata.index,
+                                shard_index = shard.index,
+                                node = %address,
+                                is_parity = shard.is_parity,
+                                "Shard stored successfully"
+                            );
+                            sent.push(SentShard {
+                                shard_id: shard_id.clone(),
+                                chunk_index: chunk.metadata.index as i32,
+                                shard_index: shard.index as i32,
+                                is_parity: shard.is_parity,
+                                size_bytes: shard.data.len() as i32,
+                                node_address: address.clone(),
+                            });
+                            break;
+                        }
+                        Err(e) => warn!(
+                            error = %e,
+                            chunk_index = chunk.metadata.index,
+                            shard_index = shard.index,
+                            node = %address,
+                            "Failed to store shard; trying another node"
+                        ),
+                    }
+                }
+            }
+        }
+        Ok(sent)
     }
 
     /// Get an object
@@ -914,22 +914,53 @@ impl AppState {
     }
 
     /// The bytes of a stored file, erasure-decoded chunk by chunk from the
-    /// storage nodes: what S3 GET returns and what StreamData sends. A chunk
+    /// storage nodes and opened when the gateway sealed it: what S3 GET
+    /// (with or without a Range), StreamData and StreamBatches return. A chunk
     /// that cannot be rebuilt fails with its position ("chunk 2 of 3 ...").
     pub async fn read_file(&self, file: &cyxcloud_metadata::File) -> S3Result<Bytes> {
-        // Get all shard records for this file
         let meta = self
             .metadata
             .as_ref()
             .ok_or_else(|| S3Error::Internal("No metadata store".to_string()))?;
+        // The shards of the generation this record describes (a record read
+        // just before a re-encryption switched still matches its shards).
         let shard_records = meta
-            .get_file_chunks(file.id)
+            .database()
+            .get_file_generation_chunks(file.id, file.generation)
             .await
             .map_err(|e| S3Error::Internal(e.to_string()))?;
+        // Batch-fetch all chunk locations for this file (avoids N+1 queries)
+        let all_locations = meta
+            .get_file_chunk_locations(file.id)
+            .await
+            .map_err(|e| S3Error::Internal(e.to_string()))?;
+        self.assemble(Some(meta), file, &shard_records, &all_locations)
+            .await
+    }
 
+    /// Fetches, checks, decodes and (for a sealed file) opens the shards in
+    /// `shard_records`, found at `all_locations`, and checks the result
+    /// against the record's content hash.
+    pub(crate) async fn assemble(
+        &self,
+        meta: Option<&MetadataService>,
+        file: &cyxcloud_metadata::File,
+        shard_records: &[cyxcloud_metadata::Chunk],
+        all_locations: &HashMap<Vec<u8>, Vec<String>>,
+    ) -> S3Result<Bytes> {
         if shard_records.is_empty() {
             return Err(S3Error::Internal("No shards found for file".to_string()));
         }
+        let stored_as = crate::storage_key::StoredAs::from_record(
+            &file.encryption,
+            file.wrapped_key.as_deref(),
+            file.key_id.as_deref(),
+        )
+        .map_err(|e| S3Error::Internal(format!("file {}: {}", file.path, e)))?;
+        let mut reader =
+            crate::storage_key::PlainReader::new(&stored_as, file.id, self.storage_key.as_deref())
+                .map_err(|e| S3Error::Internal(format!("file {}: {}", file.path, e)))?;
+        let stored_len = stored_as.stored_len(file.size_bytes.max(0) as u64) as usize;
 
         let num_chunks = file.chunk_count as usize;
         info!(
@@ -937,30 +968,26 @@ impl AppState {
             file_id = %file.id,
             shards = shard_records.len(),
             chunks = num_chunks,
+            encryption = %file.encryption,
             "Retrieving object with erasure decoding"
         );
 
         // Group shard records by chunk_index
         let mut chunk_shards: HashMap<i32, Vec<&cyxcloud_metadata::Chunk>> = HashMap::new();
-        for shard in &shard_records {
+        for shard in shard_records {
             chunk_shards
                 .entry(shard.chunk_index)
                 .or_default()
                 .push(shard);
         }
 
-        // Batch-fetch all chunk locations for this file (avoids N+1 queries)
-        let all_locations = meta
-            .get_file_chunk_locations(file.id)
-            .await
-            .map_err(|e| S3Error::Internal(e.to_string()))?;
-
         // Create erasure decoder
         let erasure_decoder = ErasureEncoder::new()
             .map_err(|e| S3Error::Internal(format!("Failed to create erasure decoder: {}", e)))?;
 
-        // Decode each chunk using erasure coding
-        let mut decoded_chunks: Vec<(i32, Bytes)> = Vec::with_capacity(num_chunks);
+        // Decode each chunk in order and turn it into the file's bytes at
+        // once (the sealed form is never held whole)
+        let mut result = Vec::with_capacity(file.size_bytes.max(0) as usize);
 
         for chunk_idx in 0..num_chunks as i32 {
             let shards = chunk_shards.get(&chunk_idx).ok_or_else(|| {
@@ -1005,9 +1032,11 @@ impl AppState {
                     .node_client
                     .get_chunk_from_any_reporting(&addresses, &shard_record.chunk_id)
                     .await;
-                for node in &fetch.corrupt_nodes {
-                    self.record_corrupt_shard(meta, node, &shard_record.chunk_id)
-                        .await;
+                if let Some(meta) = meta {
+                    for node in &fetch.corrupt_nodes {
+                        self.record_corrupt_shard(meta, node, &shard_record.chunk_id)
+                            .await;
+                    }
                 }
                 match fetch.data {
                     Some(data) => {
@@ -1054,9 +1083,14 @@ impl AppState {
             // Calculate the original chunk size for this chunk
             // For the last chunk, it may be smaller
             let chunk_size = if chunk_idx == (num_chunks as i32 - 1) {
-                // Last chunk: remaining bytes
+                // Last chunk: remaining stored bytes
                 let full_chunks_size = (num_chunks - 1) * file.chunk_size as usize;
-                file.size_bytes as usize - full_chunks_size
+                stored_len.checked_sub(full_chunks_size).ok_or_else(|| {
+                    S3Error::Internal(format!(
+                        "file {}: its record's sizes do not fit together",
+                        file.path
+                    ))
+                })?
             } else {
                 file.chunk_size as usize
             };
@@ -1076,19 +1110,26 @@ impl AppState {
                 decoded_size = decoded.len(),
                 "Chunk decoded successfully"
             );
-            decoded_chunks.push((chunk_idx, decoded));
+            let bytes = reader.push(&decoded).map_err(|e| {
+                S3Error::Internal(chunk_failure_text(
+                    chunk_idx as usize,
+                    num_chunks,
+                    "its encrypted bytes did not open",
+                    &e.to_string(),
+                ))
+            })?;
+            result.extend_from_slice(&bytes);
         }
-
-        // Sort by chunk index and concatenate
-        decoded_chunks.sort_by_key(|(idx, _)| *idx);
-
-        let mut result = Vec::with_capacity(file.size_bytes as usize);
-        for (_, chunk_data) in decoded_chunks {
-            result.extend_from_slice(&chunk_data);
-        }
+        let tail = reader.finish().map_err(|e| {
+            S3Error::Internal(format!(
+                "file {}: its encrypted bytes did not open ({})",
+                file.path, e
+            ))
+        })?;
+        result.extend_from_slice(&tail);
 
         // Trim to exact original size (should already be correct, but be safe)
-        result.truncate(file.size_bytes as usize);
+        result.truncate(file.size_bytes.max(0) as usize);
 
         // The whole file must hash to what was recorded at upload: shard-level
         // checks catch a lying node, this catches everything else (a wrong
@@ -1180,14 +1221,7 @@ impl AppState {
         end: u64,
     ) -> S3Result<Bytes> {
         let data = self.get_object(bucket, key).await?;
-        let start = start as usize;
-        let end = (end as usize + 1).min(data.len());
-
-        if start >= data.len() {
-            return Err(S3Error::InvalidRequest("Range out of bounds".to_string()));
-        }
-
-        Ok(data.slice(start..end))
+        byte_range(&data, start, end)
     }
 
     /// Get object with content hash verification
@@ -1512,8 +1546,469 @@ impl AppState {
     }
 }
 
+/// Bytes `start..=end` (an HTTP Range) of an object's bytes; the end is
+/// clipped to the object.
+pub fn byte_range(data: &Bytes, start: u64, end: u64) -> S3Result<Bytes> {
+    let start = start as usize;
+    let end = (end as usize).saturating_add(1).min(data.len());
+    if start >= data.len() {
+        return Err(S3Error::InvalidRequest("Range out of bounds".to_string()));
+    }
+    Ok(data.slice(start..end))
+}
+
 impl Default for AppState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod sealed_storage_tests {
+    //! The gateway's own write and read code against storage nodes that keep
+    //! what they are sent: what a node's owner could read, and what every
+    //! read path (S3 GET and Range, StreamData, StreamBatches: all of them
+    //! read through `assemble`) gives back.
+    use super::*;
+    use crate::storage_key::{MasterKey, StoredAs};
+    use cyxcloud_protocol::chunk::chunk_service_server::{ChunkService, ChunkServiceServer};
+    use cyxcloud_protocol::chunk::{
+        ChunkData, DeleteChunkRequest, DeleteChunkResponse, GetChunkRequest, GetChunkResponse,
+        StoreChunkRequest, StoreChunkResponse, StreamChunksRequest, VerifyChunkRequest,
+        VerifyChunkResponse,
+    };
+    use std::sync::Mutex;
+    use tonic::transport::server::TcpIncoming;
+    use tonic::{Request, Response, Status};
+
+    type Held = Arc<Mutex<HashMap<Vec<u8>, Vec<u8>>>>;
+
+    /// A storage node that keeps every shard: its `held` is what its owner
+    /// could read on disk.
+    #[derive(Clone, Default)]
+    struct KeepingNode {
+        held: Held,
+    }
+
+    #[tonic::async_trait]
+    impl ChunkService for KeepingNode {
+        async fn store_chunk(
+            &self,
+            r: Request<StoreChunkRequest>,
+        ) -> Result<Response<StoreChunkResponse>, Status> {
+            let r = r.into_inner();
+            self.held.lock().unwrap().insert(r.chunk_id, r.data);
+            Ok(Response::new(StoreChunkResponse {
+                success: true,
+                error: String::new(),
+            }))
+        }
+        async fn get_chunk(
+            &self,
+            r: Request<GetChunkRequest>,
+        ) -> Result<Response<GetChunkResponse>, Status> {
+            let id = r.into_inner().chunk_id;
+            let data = self.held.lock().unwrap().get(&id).cloned();
+            Ok(Response::new(GetChunkResponse {
+                found: data.is_some(),
+                data: data.unwrap_or_default(),
+                metadata: None,
+            }))
+        }
+        async fn delete_chunk(
+            &self,
+            r: Request<DeleteChunkRequest>,
+        ) -> Result<Response<DeleteChunkResponse>, Status> {
+            let id = r.into_inner().chunk_id;
+            let deleted = self.held.lock().unwrap().remove(&id).is_some();
+            Ok(Response::new(DeleteChunkResponse { deleted }))
+        }
+        type StreamChunksStream = tokio_stream::wrappers::ReceiverStream<Result<ChunkData, Status>>;
+        async fn stream_chunks(
+            &self,
+            _r: Request<StreamChunksRequest>,
+        ) -> Result<Response<Self::StreamChunksStream>, Status> {
+            Err(Status::unimplemented("fake node"))
+        }
+        async fn verify_chunk(
+            &self,
+            _r: Request<VerifyChunkRequest>,
+        ) -> Result<Response<VerifyChunkResponse>, Status> {
+            Err(Status::unimplemented("fake node"))
+        }
+    }
+
+    struct Cluster {
+        nodes: Vec<(String, Held)>,
+        placement: Vec<PlacementNode>,
+    }
+
+    async fn cluster(n: usize) -> Cluster {
+        let mut nodes = Vec::new();
+        let mut placement = Vec::new();
+        for i in 0..n {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap().to_string();
+            let node = KeepingNode::default();
+            let held = node.held.clone();
+            tokio::spawn(async move {
+                tonic::transport::Server::builder()
+                    .add_service(ChunkServiceServer::new(node))
+                    .serve_with_incoming(TcpIncoming::from(listener))
+                    .await
+                    .unwrap();
+            });
+            placement.push(PlacementNode {
+                id: format!("node-{}", i),
+                grpc_address: addr.clone(),
+                datacenter: None,
+                rack: None,
+                region: None,
+                latitude: None,
+                longitude: None,
+                storage_total: 1 << 40,
+                storage_used: 0,
+                bandwidth_mbps: 1000,
+            });
+            nodes.push((addr, held));
+        }
+        Cluster { nodes, placement }
+    }
+
+    fn gateway(key: Option<&MasterKey>) -> AppState {
+        let mut state = AppState::new();
+        state.storage_key = key.cloned().map(Arc::new);
+        state
+    }
+
+    fn master() -> (tempfile::TempDir, MasterKey) {
+        let dir = tempfile::tempdir().unwrap();
+        let key = MasterKey::create(&dir.path().join("storage.key")).unwrap();
+        (dir, key)
+    }
+
+    fn rows(len: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(len + 64);
+        let mut i = 0u64;
+        while out.len() < len {
+            out.extend_from_slice(format!("SECRET-ROW {:08};salary=9999\n", i).as_bytes());
+            i += 1;
+        }
+        out.truncate(len);
+        out
+    }
+
+    fn count(haystack: &[u8], needle: &[u8]) -> usize {
+        haystack
+            .windows(needle.len())
+            .filter(|w| *w == needle)
+            .count()
+    }
+
+    /// What put_object_as does with `plain`, minus the database: the record
+    /// it writes and the shards it sends. Returns the record, its shard rows
+    /// and where each shard went.
+    async fn put(
+        gw: &AppState,
+        c: &Cluster,
+        plain: &[u8],
+    ) -> (
+        cyxcloud_metadata::File,
+        Vec<cyxcloud_metadata::Chunk>,
+        HashMap<Vec<u8>, Vec<String>>,
+    ) {
+        let file_id = Uuid::new_v4();
+        let content_hash = ContentHash::compute(plain);
+        let for_nodes =
+            crate::storage_key::for_nodes(gw.storage_key(), file_id, Bytes::copy_from_slice(plain))
+                .unwrap();
+        let chunks =
+            split_into_chunks(&for_nodes.bytes, DEFAULT_CHUNK_SIZE, Some(file_id)).unwrap();
+        let encrypted = for_nodes.stored_as != StoredAs::Plain;
+        let sent = gw
+            .send_shards(&c.placement, &chunks, encrypted)
+            .await
+            .unwrap();
+        let mut file = crate::storage_ops::tests_support::file_record(file_id, plain);
+        file.content_hash = content_hash.as_bytes().to_vec();
+        file.chunk_count = chunks.len() as i32;
+        file.encryption = for_nodes.stored_as.encryption().to_string();
+        if let StoredAs::Sealed {
+            wrapped_key,
+            key_id,
+        } = &for_nodes.stored_as
+        {
+            file.wrapped_key = Some(wrapped_key.clone());
+            file.key_id = Some(key_id.clone());
+        }
+        let mut locations: HashMap<Vec<u8>, Vec<String>> = HashMap::new();
+        let records = sent
+            .iter()
+            .map(|s| {
+                locations
+                    .entry(s.shard_id.clone())
+                    .or_default()
+                    .push(s.node_address.clone());
+                cyxcloud_metadata::Chunk {
+                    id: Uuid::new_v4(),
+                    chunk_id: s.shard_id.clone(),
+                    file_id,
+                    chunk_index: s.chunk_index,
+                    shard_index: s.shard_index,
+                    is_parity: s.is_parity,
+                    size_bytes: s.size_bytes,
+                    replication_factor: 1,
+                    current_replicas: 1,
+                    status: "stored".into(),
+                    created_at: chrono::Utc::now(),
+                    verified_at: None,
+                    generation: 0,
+                }
+            })
+            .collect();
+        (file, records, locations)
+    }
+
+    fn held_by_nodes(c: &Cluster) -> Vec<Vec<u8>> {
+        c.nodes
+            .iter()
+            .flat_map(|(_, held)| held.lock().unwrap().values().cloned().collect::<Vec<_>>())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn nodes_hold_no_plain_bytes_and_every_read_gets_the_file_back() {
+        let (_d, key) = master();
+        let gw = gateway(Some(&key));
+        let c = cluster(3).await;
+        let plain = rows(9 * 1024 * 1024 + 777);
+        let (file, records, locations) = put(&gw, &c, &plain).await;
+        assert_eq!(file.encryption, "sealed-v1");
+        assert_eq!(
+            file.size_bytes as usize,
+            plain.len(),
+            "users see the plain size"
+        );
+
+        let held = held_by_nodes(&c);
+        assert_eq!(held.len(), file.chunk_count as usize * TOTAL_SHARDS);
+        for shard in &held {
+            assert_eq!(count(shard, b"SECRET-ROW"), 0, "a node holds plain text");
+            assert_eq!(count(shard, b"salary="), 0, "a node holds plain text");
+        }
+
+        let back = gw
+            .assemble(None, &file, &records, &locations)
+            .await
+            .unwrap();
+        assert_eq!(&back[..], &plain[..]);
+        // S3 Range across a 64 KiB segment boundary and a 4 MB chunk boundary.
+        for (start, end) in [(65_530u64, 65_545u64), (4_194_300, 4_194_310), (0, 0)] {
+            assert_eq!(
+                &byte_range(&back, start, end).unwrap()[..],
+                &plain[start as usize..=end as usize]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn without_a_storage_key_the_nodes_can_read_the_file() {
+        // The control for the test above: the same check finds plain text.
+        let gw = gateway(None);
+        let c = cluster(2).await;
+        let plain = rows(300_000);
+        let (file, records, locations) = put(&gw, &c, &plain).await;
+        assert_eq!(file.encryption, "plain");
+        let hits: usize = held_by_nodes(&c)
+            .iter()
+            .map(|s| count(s, b"SECRET-ROW"))
+            .sum();
+        assert!(hits > 1000, "{hits}");
+        // Files stored plain stay readable by a gateway that has a key now.
+        let (_d, key) = master();
+        let later = gateway(Some(&key));
+        let back = later
+            .assemble(None, &file, &records, &locations)
+            .await
+            .unwrap();
+        assert_eq!(&back[..], &plain[..]);
+    }
+
+    #[tokio::test]
+    async fn empty_and_small_files_round_trip_sealed() {
+        let (_d, key) = master();
+        let gw = gateway(Some(&key));
+        let c = cluster(1).await;
+        for plain in [
+            Vec::new(),
+            b"x".to_vec(),
+            rows(65_536),
+            rows(4 * 1024 * 1024),
+        ] {
+            let (file, records, locations) = put(&gw, &c, &plain).await;
+            assert!(
+                file.chunk_count >= 1,
+                "even an empty file has a sealed chunk"
+            );
+            let back = gw
+                .assemble(None, &file, &records, &locations)
+                .await
+                .unwrap();
+            assert_eq!(back.len(), plain.len());
+            assert_eq!(&back[..], &plain[..]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_wrong_or_missing_storage_key_is_refused() {
+        let (_d, key) = master();
+        let (_d2, other) = master();
+        let gw = gateway(Some(&key));
+        let c = cluster(1).await;
+        let (file, records, locations) = put(&gw, &c, &rows(1000)).await;
+
+        let err = gateway(Some(&other))
+            .assemble(None, &file, &records, &locations)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(key.id()) && err.contains(other.id()), "{err}");
+        let err = gateway(None)
+            .assemble(None, &file, &records, &locations)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no storage key"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_wrapped_key_moved_to_another_file_is_refused() {
+        let (_d, key) = master();
+        let gw = gateway(Some(&key));
+        let c = cluster(1).await;
+        let (a, _, _) = put(&gw, &c, &rows(1000)).await;
+        let (mut b, b_records, b_locations) = put(&gw, &c, &rows(1000)).await;
+        b.wrapped_key = a.wrapped_key.clone();
+        let err = gw
+            .assemble(None, &b, &b_records, &b_locations)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("does not open"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_file_a_client_sealed_is_sealed_again_and_comes_back_as_sent() {
+        let (_d, key) = master();
+        let gw = gateway(Some(&key));
+        let c = cluster(2).await;
+        let client_key = cyxcloud_core::EncryptionKey::generate();
+        let plain = rows(200_000);
+        let mut sealer = cyxcloud_core::sealed_file::Sealer::new(&client_key);
+        let mut client_sealed = sealer.push(&plain).unwrap();
+        client_sealed.extend(sealer.finish().unwrap());
+
+        let (file, records, locations) = put(&gw, &c, &client_sealed).await;
+        let back = gw
+            .assemble(None, &file, &records, &locations)
+            .await
+            .unwrap();
+        assert_eq!(
+            &back[..],
+            &client_sealed[..],
+            "the gateway returns what the client sent"
+        );
+        let mut opener = cyxcloud_core::sealed_file::Opener::new(&client_key);
+        let mut opened = opener.push(&back).unwrap();
+        opened.extend(opener.finish().unwrap());
+        assert_eq!(opened, plain);
+    }
+
+    #[tokio::test]
+    async fn a_shard_changed_on_a_node_is_refused_or_rebuilt() {
+        let (_d, key) = master();
+        let gw = gateway(Some(&key));
+        let c = cluster(1).await;
+        let plain = rows(100_000);
+        let (file, records, locations) = put(&gw, &c, &plain).await;
+        // Change one data shard's bytes under its id: the node is caught by
+        // the shard hash, the chunk is rebuilt from the others.
+        {
+            let held = &c.nodes[0].1;
+            let mut held = held.lock().unwrap();
+            let first = records.iter().find(|r| r.shard_index == 0).unwrap();
+            held.get_mut(&first.chunk_id).unwrap()[0] ^= 1;
+        }
+        let back = gw
+            .assemble(None, &file, &records, &locations)
+            .await
+            .unwrap();
+        assert_eq!(&back[..], &plain[..]);
+    }
+
+    /// Upload and download of a large file through the gateway's code
+    /// (seal, chunk, erasure-code, send to local nodes; fetch, check, decode,
+    /// open, hash), with or without a storage key. A measurement, not a
+    /// check: run in release, one at a time, with
+    /// `CYXCLOUD_TIMING_MB=256 cargo test --release -p cyxcloud-gateway timing_ -- --ignored --nocapture`.
+    async fn time_round_trip(sealed: bool) {
+        let mb: usize = std::env::var("CYXCLOUD_TIMING_MB")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(64);
+        let (_d, key) = master();
+        let gw = gateway(sealed.then_some(&key));
+        let c = cluster(3).await;
+        let plain = rows(mb * 1024 * 1024);
+        let start = std::time::Instant::now();
+        let (file, records, locations) = put(&gw, &c, &plain).await;
+        let up = start.elapsed();
+        let start = std::time::Instant::now();
+        let back = gw
+            .assemble(None, &file, &records, &locations)
+            .await
+            .unwrap();
+        let down = start.elapsed();
+        assert_eq!(back.len(), plain.len());
+        let rate = |d: std::time::Duration| mb as f64 / d.as_secs_f64();
+        println!(
+            "TIMING sealed={} size={} MiB upload {:.2} s ({:.0} MiB/s) download {:.2} s ({:.0} MiB/s)",
+            sealed,
+            mb,
+            up.as_secs_f64(),
+            rate(up),
+            down.as_secs_f64(),
+            rate(down)
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "a measurement; run on its own in release"]
+    async fn timing_round_trip_plain() {
+        time_round_trip(false).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "a measurement; run on its own in release"]
+    async fn timing_round_trip_sealed() {
+        time_round_trip(true).await;
+    }
+
+    #[tokio::test]
+    async fn old_shards_are_deleted_from_their_node() {
+        let c = cluster(1).await;
+        let gw = gateway(None);
+        let (_, records, _) = put(&gw, &c, b"abc").await;
+        let id = &records[0].chunk_id;
+        assert!(gw
+            .node_client()
+            .delete_chunk(&c.nodes[0].0, id)
+            .await
+            .unwrap());
+        assert!(!gw
+            .node_client()
+            .delete_chunk(&c.nodes[0].0, id)
+            .await
+            .unwrap());
     }
 }

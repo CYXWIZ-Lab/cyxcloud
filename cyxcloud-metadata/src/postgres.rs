@@ -625,8 +625,8 @@ impl Database {
             r#"
             INSERT INTO files (id, name, path, content_hash, size_bytes, chunk_count,
                               data_shards, parity_shards, chunk_size, owner_id, bucket,
-                              content_type, metadata, status)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'pending')
+                              content_type, metadata, status, encryption, wrapped_key, key_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'pending', $14, $15, $16)
             RETURNING *
             "#,
         )
@@ -643,6 +643,9 @@ impl Database {
         .bind(&file.bucket)
         .bind(&file.content_type)
         .bind(&file.metadata)
+        .bind(&file.encryption)
+        .bind(&file.wrapped_key)
+        .bind(&file.key_id)
         .fetch_one(&self.pool)
         .await?;
 
@@ -746,8 +749,8 @@ impl Database {
     pub async fn create_chunk(&self, chunk: CreateChunk) -> Result<Chunk> {
         let result = sqlx::query_as::<_, Chunk>(
             r#"
-            INSERT INTO chunks (chunk_id, file_id, chunk_index, shard_index, is_parity, size_bytes, replication_factor)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            INSERT INTO chunks (chunk_id, file_id, chunk_index, shard_index, is_parity, size_bytes, replication_factor, generation)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             RETURNING *
             "#,
         )
@@ -758,6 +761,7 @@ impl Database {
         .bind(chunk.is_parity)
         .bind(chunk.size_bytes)
         .bind(chunk.replication_factor)
+        .bind(chunk.generation)
         .fetch_one(&self.pool)
         .await?;
 
@@ -774,15 +778,198 @@ impl Database {
         Ok(result)
     }
 
-    /// Get all chunks for a file
+    /// The shard rows of a file's current generation
     pub async fn get_file_chunks(&self, file_id: Uuid) -> Result<Vec<Chunk>> {
         let result = sqlx::query_as::<_, Chunk>(
-            "SELECT * FROM chunks WHERE file_id = $1 ORDER BY chunk_index, shard_index",
+            r#"
+            SELECT c.* FROM chunks c JOIN files f ON f.id = c.file_id
+            WHERE c.file_id = $1 AND c.generation = f.generation
+            ORDER BY c.chunk_index, c.shard_index
+            "#,
         )
         .bind(file_id)
         .fetch_all(&self.pool)
         .await?;
         Ok(result)
+    }
+
+    /// The shard rows of one generation of a file
+    pub async fn get_file_generation_chunks(
+        &self,
+        file_id: Uuid,
+        generation: i32,
+    ) -> Result<Vec<Chunk>> {
+        let result = sqlx::query_as::<_, Chunk>(
+            "SELECT * FROM chunks WHERE file_id = $1 AND generation = $2 ORDER BY chunk_index, shard_index",
+        )
+        .bind(file_id)
+        .bind(generation)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(result)
+    }
+
+    // =========================================================================
+    // STORAGE ENCRYPTION (migration 013)
+    // =========================================================================
+
+    /// The storage key ids sealed files name, with how many files each.
+    pub async fn sealed_file_key_ids(&self) -> Result<Vec<(String, i64)>> {
+        let rows = sqlx::query_as::<_, (String, i64)>(
+            r#"
+            SELECT key_id, COUNT(*) FROM files
+            WHERE encryption <> 'plain' AND key_id IS NOT NULL AND deleted_at IS NULL
+            GROUP BY key_id ORDER BY key_id
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    /// Up to `limit` stored files the nodes still hold plain.
+    pub async fn plain_files(&self, limit: i64) -> Result<Vec<File>> {
+        let rows = sqlx::query_as::<_, File>(
+            r#"
+            SELECT * FROM files
+            WHERE encryption = 'plain' AND deleted_at IS NULL AND status <> 'deleted'
+            ORDER BY created_at, id
+            LIMIT $1
+            "#,
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    /// Files that have shard rows of a generation other than their own (a
+    /// re-encryption that stopped before it cleaned up).
+    pub async fn files_with_stale_generations(&self) -> Result<Vec<Uuid>> {
+        let rows = sqlx::query_as::<_, (Uuid,)>(
+            r#"
+            SELECT DISTINCT c.file_id FROM chunks c JOIN files f ON f.id = c.file_id
+            WHERE c.generation <> f.generation
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(|r| r.0).collect())
+    }
+
+    /// The shard rows of `file_id` that are not of its current generation.
+    pub async fn stale_generation_chunks(&self, file_id: Uuid) -> Result<Vec<Chunk>> {
+        let rows = sqlx::query_as::<_, Chunk>(
+            r#"
+            SELECT c.* FROM chunks c JOIN files f ON f.id = c.file_id
+            WHERE c.file_id = $1 AND c.generation <> f.generation
+            "#,
+        )
+        .bind(file_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    /// Makes `generation` the file's, with how it is now stored, if the file
+    /// is still at `from_generation`. Returns whether it switched.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn switch_file_generation(
+        &self,
+        file_id: Uuid,
+        from_generation: i32,
+        generation: i32,
+        encryption: &str,
+        wrapped_key: Option<&[u8]>,
+        key_id: Option<&str>,
+        chunk_count: i32,
+        chunk_size: i32,
+    ) -> Result<bool> {
+        let done = sqlx::query(
+            r#"
+            UPDATE files
+            SET generation = $3, encryption = $4, wrapped_key = $5, key_id = $6,
+                chunk_count = $7, chunk_size = $8, updated_at = NOW()
+            WHERE id = $1 AND generation = $2 AND deleted_at IS NULL
+            "#,
+        )
+        .bind(file_id)
+        .bind(from_generation)
+        .bind(generation)
+        .bind(encryption)
+        .bind(wrapped_key)
+        .bind(key_id)
+        .bind(chunk_count)
+        .bind(chunk_size)
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected() == 1)
+    }
+
+    /// Removes one shard row (by its row id) and, when no other row names the
+    /// same shard, its location rows. Returns the node addresses that held a
+    /// shard no row names any more (the caller deletes it there).
+    pub async fn remove_chunk_row(&self, row_id: Uuid, chunk_id: &[u8]) -> Result<Vec<String>> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("DELETE FROM chunks WHERE id = $1")
+            .bind(row_id)
+            .execute(&mut *tx)
+            .await?;
+        let (others,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM chunks WHERE chunk_id = $1")
+            .bind(chunk_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let mut orphaned = Vec::new();
+        if others == 0 {
+            orphaned = sqlx::query_as::<_, (String,)>(
+                r#"
+                DELETE FROM chunk_locations cl USING nodes n
+                WHERE cl.chunk_id = $1 AND n.id = cl.node_id
+                RETURNING n.grpc_address
+                "#,
+            )
+            .bind(chunk_id)
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .map(|r| r.0)
+            .collect();
+        }
+        tx.commit().await?;
+        Ok(orphaned)
+    }
+
+    /// Sealed files whose data key is wrapped under storage key `key_id`
+    /// (`limit` at a time).
+    pub async fn files_with_key_id(&self, key_id: &str, limit: i64) -> Result<Vec<File>> {
+        let rows =
+            sqlx::query_as::<_, File>("SELECT * FROM files WHERE key_id = $1 ORDER BY id LIMIT $2")
+                .bind(key_id)
+                .bind(limit)
+                .fetch_all(&self.pool)
+                .await?;
+        Ok(rows)
+    }
+
+    /// Replaces a sealed file's wrapped data key, if it is still wrapped
+    /// under `old_key_id`. Returns whether it changed.
+    pub async fn rewrap_file_key(
+        &self,
+        file_id: Uuid,
+        old_key_id: &str,
+        wrapped_key: &[u8],
+        key_id: &str,
+    ) -> Result<bool> {
+        let done = sqlx::query(
+            "UPDATE files SET wrapped_key = $3, key_id = $4, updated_at = NOW() WHERE id = $1 AND key_id = $2",
+        )
+        .bind(file_id)
+        .bind(old_key_id)
+        .bind(wrapped_key)
+        .bind(key_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected() == 1)
     }
 
     /// Update chunk status

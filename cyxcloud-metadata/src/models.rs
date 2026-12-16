@@ -188,6 +188,18 @@ pub struct File {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub deleted_at: Option<DateTime<Utc>>,
+
+    // How the storage nodes hold the file (migration 013): 'plain', or
+    // 'sealed-v1' with the data key sealed under the storage master key
+    // (wrapped_key) and that key's id. content_hash and size_bytes are of
+    // the bytes the client sent; chunk_count and chunk_size of the bytes the
+    // nodes hold.
+    pub encryption: String,
+    pub wrapped_key: Option<Vec<u8>>,
+    pub key_id: Option<String>,
+    /// Which generation of shard rows is the file's (re-encryption writes
+    /// the next one, then switches).
+    pub generation: i32,
 }
 
 /// Parameters for creating a new file
@@ -207,6 +219,10 @@ pub struct CreateFile {
     pub bucket: Option<String>,
     pub content_type: Option<String>,
     pub metadata: Option<serde_json::Value>,
+    /// 'plain' or 'sealed-v1' (see File)
+    pub encryption: String,
+    pub wrapped_key: Option<Vec<u8>>,
+    pub key_id: Option<String>,
 }
 
 /// Chunk metadata
@@ -234,6 +250,9 @@ pub struct Chunk {
     // Metadata
     pub created_at: DateTime<Utc>,
     pub verified_at: Option<DateTime<Utc>>,
+
+    /// The file generation this shard belongs to (see File::generation)
+    pub generation: i32,
 }
 
 /// Parameters for creating a new chunk
@@ -241,6 +260,8 @@ pub struct Chunk {
 pub struct CreateChunk {
     pub chunk_id: Vec<u8>,
     pub file_id: Uuid,
+    /// The file generation the shard belongs to (0 for a new file)
+    pub generation: i32,
     pub chunk_index: i32, // Which chunk of the file (0-based)
     pub shard_index: i32, // Which shard within erasure coding (0-13)
     pub is_parity: bool,

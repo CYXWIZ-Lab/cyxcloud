@@ -36,6 +36,8 @@ mod rate_limit;
 mod rebalancer_daemon;
 mod s3_api;
 mod state;
+mod storage_key;
+mod storage_ops;
 mod verification;
 mod websocket;
 
@@ -109,6 +111,167 @@ struct Cli {
     /// Require client certificates for mTLS (node authentication)
     #[arg(long, default_value = "false", env = "TLS_REQUIRE_CLIENT_CERT")]
     tls_require_client_cert: bool,
+
+    // ===== Storage encryption =====
+    /// The storage master key file: every file is sealed with its own key
+    /// before it reaches the storage nodes (make it once with
+    /// `storage-key new`; required when CYXCLOUD_ENV=production)
+    #[arg(long, env = "CYXCLOUD_STORAGE_KEY_FILE", global = true)]
+    storage_key: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(clap::Subcommand)]
+enum Command {
+    /// The storage master key: make it, check a copy, move to a new one
+    StorageKey {
+        #[command(subcommand)]
+        command: StorageKeyCommand,
+    },
+    /// Seal the files the storage nodes still hold plain (needs --storage-key,
+    /// DATABASE_URL and the nodes online); safe to stop and run again
+    Reencrypt {
+        /// Stop after this many files
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+}
+
+#[derive(clap::Subcommand)]
+enum StorageKeyCommand {
+    /// Make a new random key file, readable by its owner only (never replaces a file)
+    New { path: PathBuf },
+    /// Print a key file's id (never the key) and, with DATABASE_URL, whether
+    /// the stored files use it: the check for a backup
+    Check { path: PathBuf },
+    /// Re-seal every file's data key from one master key under another (gateway stopped)
+    Rewrap {
+        #[arg(long)]
+        from: PathBuf,
+        #[arg(long)]
+        to: PathBuf,
+    },
+}
+
+/// Storage-key and re-encryption commands; they do not start the gateway.
+async fn run_command(command: Command, cli: &Cli) -> anyhow::Result<()> {
+    let connect = || async {
+        let url = cli
+            .database_url
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("this command needs the database: set DATABASE_URL"))?;
+        let storage_key = match &cli.storage_key {
+            Some(path) => Some(storage_key::MasterKey::load(path)?),
+            None => None,
+        };
+        let config = GatewayConfig {
+            database_url: Some(url),
+            redis_url: cli.redis_url.clone(),
+            use_memory_storage: false,
+            database_connect_wait: std::time::Duration::from_secs(10),
+            storage_key,
+        };
+        anyhow::Ok(AppState::with_config(config).await?)
+    };
+    match command {
+        Command::StorageKey { command } => match command {
+            StorageKeyCommand::New { path } => {
+                let key = storage_key::MasterKey::create(&path)?;
+                println!("Storage key {} written to {}", key.id(), path.display());
+                println!("Back it up now (see docs/usage/storage_key.md): without it, no encrypted file can be read.");
+            }
+            StorageKeyCommand::Check { path } => {
+                let key = storage_key::MasterKey::load(&path)?;
+                println!("key id {}", key.id());
+                if cli.database_url.is_some() {
+                    let state = connect().await?;
+                    let db = state
+                        .metadata_service()
+                        .ok_or_else(|| anyhow::anyhow!("no metadata database"))?
+                        .database();
+                    let ids = db.sealed_file_key_ids().await?;
+                    let mine = ids.iter().find(|(id, _)| id == key.id()).map(|(_, n)| *n);
+                    match (mine, ids.len()) {
+                        (_, 0) => println!("no stored file is encrypted yet"),
+                        (Some(n), 1) => {
+                            println!("this is the key: all {} encrypted file(s) use it", n)
+                        }
+                        (Some(n), _) => println!(
+                            "{} encrypted file(s) use this key; others use: {}",
+                            n,
+                            ids.iter()
+                                .filter(|(id, _)| id != key.id())
+                                .map(|(id, n)| format!("{} ({})", id, n))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                        (None, _) => anyhow::bail!(
+                            "this is NOT the key of the stored files (they use {})",
+                            ids.iter()
+                                .map(|(id, n)| format!("{} ({} file(s))", id, n))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    }
+                }
+            }
+            StorageKeyCommand::Rewrap { from, to } => {
+                let from = storage_key::MasterKey::load(&from)?;
+                let to = storage_key::MasterKey::load(&to)?;
+                let state = connect().await?;
+                let db = state
+                    .metadata_service()
+                    .ok_or_else(|| anyhow::anyhow!("no metadata database"))?
+                    .database();
+                let changed = storage_ops::rewrap_all(db, &from, &to)
+                    .await
+                    .map_err(anyhow::Error::msg)?;
+                println!(
+                    "{} file key(s) now sealed under {} (none left under {}); start the gateway with the new key file",
+                    changed,
+                    to.id(),
+                    from.id()
+                );
+            }
+        },
+        Command::Reencrypt { limit } => {
+            let state = connect().await?;
+            let master = state.storage_key().cloned().ok_or_else(|| {
+                anyhow::anyhow!("re-encryption needs the storage key: --storage-key FILE")
+            })?;
+            let db = state
+                .metadata_service()
+                .ok_or_else(|| anyhow::anyhow!("no metadata database"))?
+                .database();
+            storage_ops::check_storage_key(db, Some(&master), false)
+                .await
+                .map_err(anyhow::Error::msg)?;
+            state.load_node_secrets().await;
+            let (done, skipped, failed) =
+                storage_ops::reencrypt_all(&state, &master, limit, |file, outcome| match outcome {
+                    Ok(storage_ops::Reencrypted::Done) => println!("sealed   {}", file.path),
+                    Ok(storage_ops::Reencrypted::Skipped) => {
+                        println!("skipped  {} (changed meanwhile)", file.path)
+                    }
+                    Err(e) => println!(
+                        "FAILED   {}: {} (it stays plain and readable)",
+                        file.path, e
+                    ),
+                })
+                .await
+                .map_err(anyhow::Error::msg)?;
+            println!("{} sealed, {} skipped, {} failed", done, skipped, failed);
+            if failed > 0 {
+                anyhow::bail!(
+                    "{} file(s) were not re-encrypted; run again after fixing the cause",
+                    failed
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn health() -> &'static str {
@@ -133,7 +296,32 @@ async fn main() -> anyhow::Result<()> {
         .with_target(true)
         .init();
 
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    if let Some(command) = cli.command.take() {
+        return run_command(command, &cli).await;
+    }
+
+    // The storage key is read and checked before anything starts: a gateway
+    // that would fail to read its files, or write them plain in production,
+    // does not start.
+    let is_production = std::env::var("CYXCLOUD_ENV")
+        .map(|v| v.to_lowercase() == "production")
+        .unwrap_or(false);
+    let storage_key = match &cli.storage_key {
+        Some(path) => Some(storage_key::MasterKey::load(path)?),
+        None => None,
+    };
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    let aes_hardware = std::arch::is_x86_feature_detected!("aes");
+    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+    let aes_hardware = false;
+    match &storage_key {
+        Some(key) => info!(
+            key_id = key.id(),
+            aes_hardware, "Files are sealed before they reach the storage nodes"
+        ),
+        None => warn!("No storage key (--storage-key): files reach the storage nodes unencrypted"),
+    }
 
     // Check TLS configuration
     let tls_enabled = cli.tls_cert.is_some() && cli.tls_key.is_some();
@@ -158,6 +346,7 @@ async fn main() -> anyhow::Result<()> {
         redis_url: cli.redis_url,
         use_memory_storage: cli.memory_only,
         database_connect_wait: GatewayConfig::default().database_connect_wait,
+        storage_key,
     };
 
     // Create shared application state
@@ -166,6 +355,11 @@ async fn main() -> anyhow::Result<()> {
             .await
             .expect("Failed to initialize application state"),
     );
+    if let Some(meta) = state.metadata_service() {
+        storage_ops::check_storage_key(meta.database(), state.storage_key(), is_production)
+            .await
+            .map_err(anyhow::Error::msg)?;
+    }
     state.load_node_secrets().await;
 
     // Start node lifecycle monitor (background task)
@@ -364,9 +558,6 @@ async fn main() -> anyhow::Result<()> {
     } else {
         // Plain HTTP mode
         // In production, refuse to start without TLS
-        let is_production = std::env::var("CYXCLOUD_ENV")
-            .map(|v| v.to_lowercase() == "production")
-            .unwrap_or(false);
         if is_production {
             anyhow::bail!(
                 "TLS is required in production. Provide --tls-cert and --tls-key, \

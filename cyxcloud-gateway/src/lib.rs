@@ -29,6 +29,8 @@ mod rate_limit;
 mod rebalancer_daemon;
 mod s3_api;
 pub mod state;
+pub mod storage_key;
+pub mod storage_ops;
 mod verification;
 mod websocket;
 

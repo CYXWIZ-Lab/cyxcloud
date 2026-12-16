@@ -414,6 +414,11 @@ impl MetadataService {
         Ok(())
     }
 
+    /// Drop a file's cached record (after its record changed in place)
+    pub async fn forget_cached_file(&self, file_id: Uuid) {
+        self.cache.try_delete(&format!("file:{}", file_id)).await;
+    }
+
     /// Delete file (soft delete)
     pub async fn delete_file(&self, file_id: Uuid) -> Result<()> {
         self.db.delete_file(file_id).await?;
