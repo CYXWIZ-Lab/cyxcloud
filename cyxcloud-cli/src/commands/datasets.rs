@@ -3,10 +3,12 @@
 //! Engine's Data Input > CyxCloud shows.
 
 use crate::cloud::{self, short_id, Cloud};
+use crate::keyfile;
 use crate::server::{human_bytes, human_duration};
 use crate::symbols;
 use anyhow::{bail, Context, Result};
 use console::style;
+use cyxcloud_core::sealed_file;
 use indicatif::{ProgressBar, ProgressStyle};
 use std::path::PathBuf;
 
@@ -31,16 +33,18 @@ fn when(unix: i64) -> String {
         .unwrap_or_else(|| "-".into())
 }
 
-/// `cyxcloud dataset put <PATH>... --name NAME`
+/// `cyxcloud dataset put <PATH>... --name NAME [--key-file KEY]`
 pub async fn put(
     cloud: &Cloud,
     paths: Vec<PathBuf>,
     name: String,
     description: Option<String>,
+    key_file: Option<PathBuf>,
 ) -> Result<()> {
     if paths.is_empty() {
         bail!("give at least one file");
     }
+    let key = key_file.as_deref().map(keyfile::load).transpose()?;
     let mut files = Vec::new();
     for p in &paths {
         if p.is_dir() {
@@ -65,7 +69,12 @@ pub async fn put(
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
         let pb = bar(size, &label);
-        let id = cloud.upload(f, |sent| pb.set_position(sent)).await;
+        if key.is_some() {
+            pb.set_length(sealed_file::sealed_len(size));
+        }
+        let id = cloud
+            .upload(f, key.as_ref(), |sent| pb.set_position(sent))
+            .await;
         match id {
             Ok(id) => {
                 pb.finish();
@@ -90,7 +99,22 @@ pub async fn put(
         ds.file_count,
         human_bytes(total)
     );
-    println!("  In the Engine: Data Input > CyxCloud > {}", ds.name);
+    match &key_file {
+        Some(path) => {
+            println!(
+                "  Encrypted on this machine with {}: the server and the storage nodes hold only ciphertext.",
+                path.display()
+            );
+            println!("  Keep the key file safe: without it nobody can read this data, CyxCloud included.");
+            println!(
+                "  Read it back with: cyxcloud dataset get {} --key-file {}",
+                ds.name,
+                path.display()
+            );
+            println!("  The Engine and training nodes cannot read encrypted datasets yet.");
+        }
+        None => println!("  In the Engine: Data Input > CyxCloud > {}", ds.name),
+    }
     Ok(())
 }
 
@@ -174,8 +198,14 @@ pub async fn info(cloud: &Cloud, which: &str) -> Result<()> {
     Ok(())
 }
 
-/// `cyxcloud dataset get NAME|ID [-o DIR]`
-pub async fn get(cloud: &Cloud, which: &str, out: PathBuf) -> Result<()> {
+/// `cyxcloud dataset get NAME|ID [-o DIR] [--key-file KEY]`
+pub async fn get(
+    cloud: &Cloud,
+    which: &str,
+    out: PathBuf,
+    key_file: Option<PathBuf>,
+) -> Result<()> {
+    let key = key_file.as_deref().map(keyfile::load).transpose()?;
     let all = cloud.list(true).await?;
     let d = cloud::resolve_dataset(&all, which)?;
     let (d, files) = cloud.info(&d.id).await?;
@@ -198,11 +228,15 @@ pub async fn get(cloud: &Cloud, which: &str, out: PathBuf) -> Result<()> {
             .unwrap_or_default();
         let pb = bar(f.size_bytes.max(0) as u64, &label);
         match cloud
-            .download(&f.id, &token, &target, |n| pb.set_position(n))
+            .download(&f.id, &token, key.as_ref(), &target, |n| pb.set_position(n))
             .await
         {
             Ok(_) => {
-                pb.finish_with_message(format!("{} sha256 verified", label));
+                pb.finish_with_message(if key.is_some() {
+                    format!("{} decrypted, verified", label)
+                } else {
+                    format!("{} sha256 verified", label)
+                });
                 written += 1;
             }
             Err(e) => {

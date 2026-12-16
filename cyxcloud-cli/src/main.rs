@@ -9,6 +9,7 @@
 //! - `register` - Register a new account
 //! - `dataset put | ls | get | info | rm | verify | share` - Datasets
 //! - `token create` - A dataset access token for a training node
+//! - `key new` - A key file for encrypting datasets before upload
 //! - `config` - Show or edit configuration
 //! - `node` - Set up and run a storage node on this machine
 //! - `doctor` - Check the connection to the server and the node
@@ -29,6 +30,7 @@ mod commands;
 mod config;
 mod cyxwiz_client;
 mod exit;
+mod keyfile;
 mod server;
 mod symbols;
 
@@ -128,6 +130,21 @@ enum Commands {
         #[command(subcommand)]
         command: TokenCommands,
     },
+
+    /// Keys for encrypting datasets on this machine before upload
+    Key {
+        #[command(subcommand)]
+        command: KeyCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum KeyCommands {
+    /// Make a new random key file (readable by you only); back it up, it is the only copy
+    New {
+        /// Where to write it; an existing file is never replaced
+        path: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -143,6 +160,9 @@ enum DatasetCommands {
         /// Description
         #[arg(short, long)]
         description: Option<String>,
+        /// Encrypt every file on this machine with this key (cyxcloud key new) before upload
+        #[arg(long)]
+        key_file: Option<PathBuf>,
     },
 
     /// List your datasets
@@ -165,6 +185,9 @@ enum DatasetCommands {
         /// Folder to write into
         #[arg(short, long, default_value = ".")]
         output: PathBuf,
+        /// Decrypt with this key (the one given to `dataset put --key-file`)
+        #[arg(long)]
+        key_file: Option<PathBuf>,
     },
 
     /// Show a dataset and its files
@@ -364,6 +387,21 @@ async fn run() -> Result<()> {
         }
     };
 
+    // Keys are made on this machine alone: no server, no sign-in.
+    if let Commands::Key {
+        command: KeyCommands::New { path },
+    } = &cli.command
+    {
+        keyfile::create(path)?;
+        println!(
+            "{} Key written to {} (readable by you only)",
+            console::style(symbols::CHECK).green(),
+            path.display()
+        );
+        println!("  Back it up somewhere safe: CyxCloud keeps no copy, and data encrypted with a lost key cannot be recovered.");
+        return Ok(());
+    }
+
     // Load configuration from ~/.cyxcloud/config.toml
     let cfg = config::load_config();
 
@@ -521,15 +559,18 @@ async fn run() -> Result<()> {
                             paths,
                             name,
                             description,
-                        } => datasets::put(&cloud, paths, name, description).await?,
+                            key_file,
+                        } => datasets::put(&cloud, paths, name, description, key_file).await?,
                         DatasetCommands::Ls {
                             shared,
                             public,
                             filter,
                         } => datasets::ls(&cloud, shared, public, filter).await?,
-                        DatasetCommands::Get { dataset, output } => {
-                            datasets::get(&cloud, &dataset, output).await?
-                        }
+                        DatasetCommands::Get {
+                            dataset,
+                            output,
+                            key_file,
+                        } => datasets::get(&cloud, &dataset, output, key_file).await?,
                         DatasetCommands::Info { dataset } => {
                             datasets::info(&cloud, &dataset).await?
                         }
@@ -543,6 +584,8 @@ async fn run() -> Result<()> {
                 }
             }
         }
+
+        Commands::Key { .. } => unreachable!("handled before the configuration is read"),
 
         Commands::Token { command } => {
             require_auth(&auth_token)?;
