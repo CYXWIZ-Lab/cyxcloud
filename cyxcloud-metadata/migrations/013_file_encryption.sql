@@ -13,8 +13,12 @@
 ALTER TABLE files ADD COLUMN IF NOT EXISTS encryption VARCHAR(16) NOT NULL DEFAULT 'plain';
 ALTER TABLE files ADD COLUMN IF NOT EXISTS wrapped_key BYTEA;
 ALTER TABLE files ADD COLUMN IF NOT EXISTS key_id VARCHAR(64);
+-- (every statement can run twice: Postgres' first start runs this folder as
+-- init scripts, then the gateway runs it as migrations)
+ALTER TABLE files DROP CONSTRAINT IF EXISTS files_encryption_known;
 ALTER TABLE files ADD CONSTRAINT files_encryption_known
     CHECK (encryption IN ('plain', 'sealed-v1'));
+ALTER TABLE files DROP CONSTRAINT IF EXISTS files_sealed_has_key;
 ALTER TABLE files ADD CONSTRAINT files_sealed_has_key
     CHECK (encryption = 'plain' OR (wrapped_key IS NOT NULL AND key_id IS NOT NULL));
 CREATE INDEX IF NOT EXISTS idx_files_key_id ON files(key_id) WHERE key_id IS NOT NULL;
