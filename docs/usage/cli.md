@@ -74,13 +74,14 @@ exits 1 when the node is not running.
 ## Datasets
 
 ```
-cyxcloud dataset put <FILE|FOLDER>... --name NAME [--description D]
+cyxcloud dataset put <FILE|FOLDER>... --name NAME [--description D] [--key-file KEY]
 cyxcloud dataset ls [--shared] [--public] [--filter TEXT]
 cyxcloud dataset info NAME|ID
-cyxcloud dataset get NAME|ID [-o DIR]
+cyxcloud dataset get NAME|ID [-o DIR] [--key-file KEY]
 cyxcloud dataset rm NAME|ID [--force]
 cyxcloud dataset verify ID | share ID --with EMAIL
 cyxcloud token create NAME|ID [--ttl 1h]
+cyxcloud key new KEYFILE
 ```
 
 - These are the same datasets the Engine shows under Data Input > CyxCloud:
@@ -98,6 +99,34 @@ cyxcloud token create NAME|ID [--ttl 1h]
   training node; lifetime 1 minute to 30 days.
 - `verify` and `share` still use the gateway's REST API (share takes an email
   address).
+
+### Encrypted datasets
+
+Encrypt files on your machine before they leave it, so the server and the
+storage nodes hold only ciphertext:
+
+```
+cyxcloud key new ~/keys/medical.key
+cyxcloud dataset put scans/ --name medical --key-file ~/keys/medical.key
+cyxcloud dataset get medical -o out/ --key-file ~/keys/medical.key
+```
+
+- `key new` writes a random 256-bit key, readable by you only, and never
+  replaces an existing file. It needs no server or sign-in. **CyxCloud keeps
+  no copy: lose the key file and the data cannot be read by anyone.** Back it
+  up (a password manager, an encrypted USB stick).
+- `put --key-file` encrypts every file (AES-256-GCM in 64 KiB parts, a fresh
+  key per file derived from yours; format in `cyxcloud-core/src/sealed_file.rs`). The
+  server sees each file's name, its size (plus 0.025 %) and when it was
+  uploaded, never its content; its type shows as
+  `application/vnd.cyxcloud.sealed`.
+- `get --key-file` decrypts as it downloads and checks every part: a wrong
+  key, a changed, moved, missing or added part, or a plain file put in place
+  of an encrypted one is refused and nothing is written.
+- `get` without a key refuses an encrypted file instead of writing
+  ciphertext.
+- Not yet: the Engine and training nodes cannot read encrypted datasets, and
+  you carry the key file yourself.
 
 The older bucket and key commands (`upload`, `download`, `list`, `delete`,
 `status`) are gone: they used the gateway's S3 API without a sign-in. The S3
