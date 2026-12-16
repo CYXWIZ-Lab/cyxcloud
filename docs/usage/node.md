@@ -3,9 +3,9 @@
 Offer disk space to CyxCloud from any machine (Linux, macOS, Windows) with the
 `cyxcloud` CLI. The node holds shards of other people's files: never a whole
 file, and the server checks every shard it reads back against its hash.
-A node can still read the shards of files uploaded without encryption.
-Files uploaded with `cyxcloud dataset put --key-file` reach it as ciphertext
-only (`cli.md`, "Encrypted datasets").
+When the gateway has a storage key, every new file reaches the node encrypted
+and the node cannot read it (`storage_key.md`). It can still read shards of
+files stored before the key, until the operator runs `reencrypt`.
 
 ## Five commands
 
