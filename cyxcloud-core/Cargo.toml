@@ -11,7 +11,12 @@ reed-solomon-erasure = { workspace = true }
 
 # Cryptography
 blake3 = { workspace = true }
-aes-gcm = { workspace = true }
+aes-gcm = { workspace = true, features = ["stream"] }
+# Sealed files (sealed_file.rs): HKDF-SHA256 per-file keys, constant-time
+# commitment check; the versions already in the tree
+hkdf = "0.13"
+sha2 = { version = "0.11", default-features = false }
+subtle = "2.6"
 argon2 = { workspace = true }
 ring = { workspace = true }
 ed25519-dalek = { workspace = true }

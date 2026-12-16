@@ -3,7 +3,8 @@
 //! Core abstractions for the CyxCloud distributed storage platform.
 //! This crate provides:
 //! - Reed-Solomon erasure coding (10 data + 4 parity shards)
-//! - Cryptographic primitives (Blake3 hashing, AES-GCM encryption)
+//! - Cryptographic primitives (Blake3 hashing, keys) and the sealed-file
+//!   format clients encrypt files into before upload (sealed_file)
 //! - Content-addressed chunk identifiers (CID)
 //! - Common types and error handling
 
@@ -17,10 +18,11 @@ pub mod node_identity;
 pub mod node_status;
 pub mod owner_only;
 pub mod plain_http;
+pub mod sealed_file;
 pub mod tls;
 
 pub use chunk::{reassemble_chunks, split_into_chunks, Chunk, ChunkId, ChunkMetadata};
-pub use crypto::{decrypt, encrypt, ContentHash, EncryptedData, EncryptionKey};
+pub use crypto::{ContentHash, EncryptionKey};
 pub use erasure::{ErasureConfig, ErasureEncoder, ShardData};
 pub use error::{CyxCloudError, Result};
 pub use node_identity::{
