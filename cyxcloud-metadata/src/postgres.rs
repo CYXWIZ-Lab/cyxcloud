@@ -2405,3 +2405,19 @@ mod like_literal_tests {
         assert_eq!(like_literal("user-1/plain/"), "user-1/plain/");
     }
 }
+
+#[cfg(test)]
+mod migration_tests {
+    /// The database keeps a checksum of each migration's bytes: a build with
+    /// Windows line endings could not upgrade a database a Linux build made.
+    #[test]
+    fn migration_files_have_unix_line_endings() {
+        for migration in sqlx::migrate!("./migrations").iter() {
+            assert!(
+                !migration.sql.as_str().contains('\r'),
+                "migration {} has Windows line endings (see .gitattributes)",
+                migration.version
+            );
+        }
+    }
+}

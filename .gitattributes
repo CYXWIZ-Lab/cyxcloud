@@ -1,0 +1,3 @@
+# The gateway records a checksum of each migration file in the database, so
+# the bytes must be the same on every machine that builds it.
+cyxcloud-metadata/migrations/*.sql text eol=lf
