@@ -71,6 +71,11 @@ pub struct Route {
     /// `limits.http_body_bytes` (the gateway's S3 uploads take its own cap)
     #[serde(default)]
     pub body_bytes: Option<u64>,
+    /// A service that does not always run (a training group's coordinator):
+    /// `/health` names it "off" when it does not answer, and the door stays
+    /// healthy
+    #[serde(default)]
+    pub optional: bool,
 }
 
 impl Route {
@@ -108,6 +113,7 @@ pub fn default_routes() -> Vec<Route> {
         upstream: upstream.into(),
         grpc,
         body_bytes: None,
+        optional: false,
     };
     vec![
         r("central", "/cyxwiz.", "http://127.0.0.1:50051", true),

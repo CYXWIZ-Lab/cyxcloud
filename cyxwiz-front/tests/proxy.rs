@@ -73,6 +73,7 @@ async fn front_door_at(upstream_port: u16, listen: &str) -> std::net::SocketAddr
                 upstream: format!("http://127.0.0.1:{}", upstream_port),
                 grpc: false,
                 body_bytes: None,
+                optional: false,
             },
             Route {
                 name: "big".into(),
@@ -80,6 +81,7 @@ async fn front_door_at(upstream_port: u16, listen: &str) -> std::net::SocketAddr
                 upstream: format!("http://127.0.0.1:{}", upstream_port),
                 grpc: false,
                 body_bytes: Some(8192),
+                optional: false,
             },
             Route {
                 name: "gateway".into(),
@@ -87,6 +89,7 @@ async fn front_door_at(upstream_port: u16, listen: &str) -> std::net::SocketAddr
                 upstream: "http://127.0.0.1:9".into(),
                 grpc: false,
                 body_bytes: None,
+                optional: false,
             },
         ],
     };
@@ -154,6 +157,7 @@ async fn tls_outside_plain_inside() {
             upstream: format!("http://127.0.0.1:{}", up),
             grpc: false,
             body_bytes: None,
+            optional: false,
         }],
     };
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -297,4 +301,38 @@ async fn the_door_answers_on_ipv4_and_ipv6() {
         .await
         .unwrap();
     assert_eq!(r.text().await.unwrap(), "path=/api/x xff=::1 proto=http");
+}
+
+/// A service that only runs at times must not make the door unhealthy: the
+/// website and the admin wait for a healthy door before they start.
+#[tokio::test]
+async fn an_optional_service_that_is_off_leaves_the_door_healthy() {
+    let api = stand_in(Arc::new(AtomicUsize::new(0))).await;
+    let toml = format!(
+        r#"
+listen = "127.0.0.1:0"
+[[route]]
+name = "api"
+prefix = "/api/"
+upstream = "http://127.0.0.1:{api}"
+[[route]]
+name = "coordinator"
+prefix = "/cyxwiz.protocol.TrainingGroupService/"
+upstream = "http://127.0.0.1:9"
+grpc = true
+optional = true
+"#
+    );
+    let config = FrontConfig::from_toml(&toml).unwrap();
+    let listener = cyxwiz_front::listen(config.listen).unwrap();
+    let door = format!("http://{}", listener.local_addr().unwrap());
+    let front = Arc::new(Front::new(config, &[SECRET.into()]).unwrap());
+    tokio::spawn(serve(listener, front, None));
+    let http = http_client();
+
+    let r = http.get(format!("{door}/health")).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    let health: serde_json::Value = serde_json::from_str(&r.text().await.unwrap()).unwrap();
+    assert_eq!(health["services"]["api"], "up");
+    assert_eq!(health["services"]["coordinator"], "off");
 }

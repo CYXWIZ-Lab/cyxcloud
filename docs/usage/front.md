@@ -114,6 +114,19 @@ prefix = "/api/"
 upstream = "http://api:3002"
 ```
 
+A service that does not always run, such as a training group's coordinator,
+gets `optional = true`. While it is off, `/health` names it `"off"` and still
+answers 200, and a call to it gets `UNAVAILABLE`:
+
+```toml
+[[route]]
+name = "coordinator"
+prefix = "/cyxwiz.protocol.TrainingGroupService/"   # longer than "/cyxwiz.", so it wins
+upstream = "http://coordinator:50061"
+grpc = true
+optional = true
+```
+
 `body_bytes` is for HTTP routes only: the services cap gRPC streams, so a gRPC
 route with it is refused. Unknown keys are refused too, so a typo does not
 silently change the door.

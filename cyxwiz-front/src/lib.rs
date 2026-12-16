@@ -277,8 +277,8 @@ impl Front {
     /// it (a TCP connect, 2 s, all services at once so the answer comes
     /// within 2 s even when several are down and a client's short probe
     /// still sees the ones that are up). 503 when one is down, so `cyxcloud
-    /// doctor` through the door sees a dead service. Names only, no
-    /// addresses.
+    /// doctor` through the door sees a dead service; an optional route's
+    /// service is "off" instead and does not count. Names only, no addresses.
     async fn health(&self) -> Response<Body> {
         let mut checked = std::collections::HashSet::new();
         let mut checks = tokio::task::JoinSet::new();
@@ -287,6 +287,7 @@ impl Front {
                 continue;
             }
             let name = route.name.clone();
+            let optional = route.optional;
             let target = route
                 .upstream
                 .parse::<hyper::Uri>()
@@ -304,18 +305,23 @@ impl Front {
                     ),
                     None => false,
                 };
-                (name, up)
+                (name, up, optional)
             });
         }
         let mut services = serde_json::Map::new();
         let mut all_up = true;
         while let Some(done) = checks.join_next().await {
-            let Ok((name, up)) = done else {
+            let Ok((name, up, optional)) = done else {
                 all_up = false;
                 continue;
             };
-            all_up &= up;
-            services.insert(name, (if up { "up" } else { "down" }).into());
+            all_up &= up || optional;
+            let word = match (up, optional) {
+                (true, _) => "up",
+                (false, true) => "off",
+                (false, false) => "down",
+            };
+            services.insert(name, word.into());
         }
         let body = serde_json::json!({ "front": "ok", "services": services });
         let mut r = Response::new(full(format!("{}\n", body)));
