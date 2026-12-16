@@ -268,9 +268,16 @@ impl AppState {
                     }
                 };
                 info!("Connected to metadata database");
-                // Run migrations
+                // A gateway on a database of another shape fails later, request
+                // by request; it does not start.
                 if let Err(e) = service.migrate().await {
-                    warn!(error = %e, "Failed to run migrations");
+                    error!(
+                        error = %e,
+                        "The database could not be brought up to date; nothing was started. \
+                         \"previously applied but has been modified\" means this build's \
+                         migration files differ from the ones the database was made with"
+                    );
+                    return Err(e);
                 }
                 Some(Arc::new(service))
             } else {
