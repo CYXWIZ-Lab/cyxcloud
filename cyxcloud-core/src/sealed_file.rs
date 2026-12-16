@@ -153,16 +153,22 @@ pub fn plain_len(sealed_len: u64) -> Result<u64, SealError> {
     Ok(body - segments * TAG_SIZE as u64)
 }
 
+/// HKDF-SHA256 (RFC 5869) of `ikm` with `salt` and `info`, 32 bytes: the
+/// one key derivation of the sealed format, also for keys that wrap keys.
+pub fn hkdf_sha256(ikm: &[u8], salt: &[u8], info: &[u8]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    hkdf::Hkdf::<sha2::Sha256>::new(Some(salt), ikm)
+        .expand(info, &mut out)
+        .expect("32 bytes is a valid HKDF-SHA256 length");
+    out
+}
+
 /// The file's payload key and key commitment from the dataset key and salt.
 fn derive(key: &EncryptionKey, salt: &[u8]) -> ([u8; KEY_SIZE], [u8; COMMITMENT_LEN]) {
-    let hk = hkdf::Hkdf::<sha2::Sha256>::new(Some(salt), key.as_bytes());
-    let mut payload = [0u8; KEY_SIZE];
-    let mut commitment = [0u8; COMMITMENT_LEN];
-    hk.expand(PAYLOAD_INFO, &mut payload)
-        .expect("32 bytes is a valid HKDF-SHA256 length");
-    hk.expand(COMMITMENT_INFO, &mut commitment)
-        .expect("32 bytes is a valid HKDF-SHA256 length");
-    (payload, commitment)
+    (
+        hkdf_sha256(key.as_bytes(), salt, PAYLOAD_INFO),
+        hkdf_sha256(key.as_bytes(), salt, COMMITMENT_INFO),
+    )
 }
 
 fn stream_for(payload: &mut [u8; KEY_SIZE]) -> StreamBE32<Aes256Gcm> {

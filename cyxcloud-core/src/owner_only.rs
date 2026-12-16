@@ -96,9 +96,90 @@ pub fn restrict_to_owner(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Whether `path` is closed to other users, as a secret file must be before
+/// it is trusted; the error says what is wrong and how to fix it.
+///
+/// Unix: no permission bits for group or others. Windows: no access entry
+/// for Everyone, Users or Authenticated Users (read from `icacls`; the group
+/// names it prints in English). Administrators and SYSTEM may keep access:
+/// they can take any file anyway.
+pub fn check_owner_only(path: &Path) -> Result<(), String> {
+    let metadata = std::fs::metadata(path).map_err(|e| format!("{}: {}", path.display(), e))?;
+    if !metadata.is_file() {
+        return Err(format!("{} is not a file", path.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = metadata.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            return Err(format!(
+                "{} can be read by other users (mode {:o}); run: chmod 600 {}",
+                path.display(),
+                mode,
+                path.display()
+            ));
+        }
+    }
+    #[cfg(windows)]
+    {
+        let out = std::process::Command::new("icacls")
+            .arg(path)
+            .output()
+            .map_err(|e| format!("cannot read the permissions of {}: {}", path.display(), e))?;
+        let acl = String::from_utf8_lossy(&out.stdout).to_lowercase();
+        for open in [
+            "everyone:",
+            "builtin\\users:",
+            "nt authority\\authenticated users:",
+        ] {
+            if acl.contains(open) {
+                return Err(format!(
+                    "{} can be read by other users ({}); run: icacls \"{}\" /inheritance:r /grant:r %USERNAME%:F",
+                    path.display(),
+                    open.trim_end_matches(':'),
+                    path.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_owner_only_file_passes_the_check_and_an_open_one_does_not() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let closed = dir.path().join("closed");
+        write_owner_only(&closed, "abc").unwrap();
+        assert_eq!(check_owner_only(&closed), Ok(()));
+
+        let open = dir.path().join("open");
+        std::fs::write(&open, "abc").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("icacls")
+                .arg(&open)
+                .arg("/grant")
+                .arg("*S-1-1-0:R")
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        let err = check_owner_only(&open).unwrap_err();
+        assert!(err.contains("other users"), "{err}");
+        assert!(check_owner_only(&dir.path().join("missing")).is_err());
+        assert!(check_owner_only(dir.path()).is_err());
+    }
 
     #[test]
     fn an_owner_only_file_is_written_and_readable_by_us() {
