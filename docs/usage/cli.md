@@ -102,8 +102,10 @@ cyxcloud key new KEYFILE
 
 ### Encrypted datasets
 
-Encrypt files on your machine before they leave it, so the server and the
-storage nodes hold only ciphertext:
+A gateway run with a storage key already seals every file before it reaches
+the storage nodes (`storage_key.md`); the gateway itself can still read it.
+Encrypt files on your machine before they leave it, so the server too holds
+only ciphertext:
 
 ```
 cyxcloud key new ~/keys/medical.key

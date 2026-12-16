@@ -72,6 +72,7 @@ startup line shows the database URL with the password hidden.
 | `--grpc-auth` | require a token on gRPC (default on) |
 | `TLS_CERT`, `TLS_KEY`, `TLS_CA_CERT`, `TLS_REQUIRE_CLIENT_CERT` | TLS |
 | `CORS_ALLOWED_ORIGINS` | allowed origins when not permissive |
+| `--storage-key` / `CYXCLOUD_STORAGE_KEY_FILE` | the storage key file: files are sealed before they reach the nodes; required when `CYXCLOUD_ENV=production`. Make, back up, check, rotate: `storage_key.md` |
 
 ## 4. Run a storage node
 
