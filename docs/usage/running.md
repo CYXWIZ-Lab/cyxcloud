@@ -57,7 +57,9 @@ $env:JWT_SECRET   = '<same secret as the CyxWiz web API>'
 cargo run -p cyxcloud-gateway -- --http-addr 0.0.0.0:8180 --grpc-addr 0.0.0.0:50060 --cors-permissive
 ```
 
-It applies its database migrations (`cyxcloud-metadata/migrations`) at start.
+It applies its database migrations (`cyxcloud-metadata/migrations`) at start;
+it is the only program that creates or changes the tables. If the database
+cannot be brought up to date, the gateway stops and starts nothing.
 Check it: `Invoke-WebRequest http://localhost:8180/health` returns 200. The
 startup line shows the database URL with the password hidden.
 
@@ -101,6 +103,13 @@ docker compose up -d --build
 
 `.env.example` lists the names (MongoDB URI for the web API, `JWT_SECRET`,
 `POSTGRES_PASSWORD`, the storage nodes' account password). Never commit `.env`.
+
+Postgres starts with an empty database, and the gateway creates the tables on
+its first start. A database volume made by an older `docker-compose.yml`, which
+also ran the migrations as Postgres start-up scripts, makes the gateway stop
+with `relation ... already exists`. Such a volume holds only test data: remove
+it with `docker compose down -v` (this deletes everything stored in it) and
+start again.
 
 ## 6. Status
 

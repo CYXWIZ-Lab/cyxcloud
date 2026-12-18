@@ -36,8 +36,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: cyxcloud
     volumes:
+      # Postgres starts empty: the gateway alone creates and upgrades the
+      # tables (its migrations), so they are never run twice.
       - postgres-data:/var/lib/postgresql/data
-      - ./cyxcloud-metadata/migrations:/docker-entrypoint-initdb.d:ro
     networks:
       - cyxcloud-net
     healthcheck:
