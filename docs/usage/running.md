@@ -74,7 +74,8 @@ startup line shows the database URL with the password hidden.
 | `--grpc-auth` | require a token on gRPC (default on) |
 | `TLS_CERT`, `TLS_KEY`, `TLS_CA_CERT`, `TLS_REQUIRE_CLIENT_CERT` | TLS |
 | `CORS_ALLOWED_ORIGINS` | allowed origins when not permissive |
-| `--storage-key` / `CYXCLOUD_STORAGE_KEY_FILE` | the storage key file: files are sealed before they reach the nodes; required when `CYXCLOUD_ENV=production`. Make, back up, check, rotate: `storage_key.md` |
+| `--storage-key` / `CYXCLOUD_STORAGE_KEY_FILE` | the storage key file: files are sealed before they reach the nodes; required when `CYXCLOUD_ENV=production` or `--require-storage-key`. Make, back up, check, rotate: `storage_key.md` |
+| `--require-storage-key` / `CYXCLOUD_REQUIRE_STORAGE_KEY` | refuse to start without a storage key; set it wherever real data is stored |
 
 ## 4. Run a storage node
 
@@ -90,6 +91,13 @@ Other settings: `NODE_ID`, `NODE_NAME`, `NODE_REGION`, `PUBLIC_ADDRESS`,
 `STORAGE_CAPACITY_GB`, `--config` (default `config.toml`), `--logout` (removes
 saved credentials). Storage nodes can run on other machines on the network:
 point `CENTRAL_SERVER_ADDR` at the gateway PC's LAN address.
+
+**Run at least 4 storage nodes.** Each chunk is stored as 14 shards (10 data,
+4 parity), one copy each, spread evenly over the online nodes, and any 10
+rebuild it. With fewer than 4 nodes, one node holds 5 or more shards of a
+chunk, so when it goes offline files can be unreadable until it returns. The
+gateway logs `Too few storage nodes online to lose one` when the count drops
+below 4, and a line when there are enough again.
 
 ## 5. Everything in Docker
 

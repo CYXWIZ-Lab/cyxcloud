@@ -115,9 +115,16 @@ struct Cli {
     // ===== Storage encryption =====
     /// The storage master key file: every file is sealed with its own key
     /// before it reaches the storage nodes (make it once with
-    /// `storage-key new`; required when CYXCLOUD_ENV=production)
+    /// `storage-key new`; required when CYXCLOUD_ENV=production or
+    /// --require-storage-key)
     #[arg(long, env = "CYXCLOUD_STORAGE_KEY_FILE", global = true)]
     storage_key: Option<PathBuf>,
+
+    /// Refuse to start without --storage-key. Always so when
+    /// CYXCLOUD_ENV=production; set it wherever real data is stored, also
+    /// when TLS ends at a proxy in front of the gateway
+    #[arg(long, default_value = "false", env = "CYXCLOUD_REQUIRE_STORAGE_KEY")]
+    require_storage_key: bool,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -302,8 +309,8 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // The storage key is read and checked before anything starts: a gateway
-    // that would fail to read its files, or write them plain in production,
-    // does not start.
+    // that would fail to read its files, or write them plain where a key is
+    // required, does not start.
     let is_production = std::env::var("CYXCLOUD_ENV")
         .map(|v| v.to_lowercase() == "production")
         .unwrap_or(false);
@@ -356,7 +363,8 @@ async fn main() -> anyhow::Result<()> {
             .expect("Failed to initialize application state"),
     );
     if let Some(meta) = state.metadata_service() {
-        storage_ops::check_storage_key(meta.database(), state.storage_key(), is_production)
+        let key_required = is_production || cli.require_storage_key;
+        storage_ops::check_storage_key(meta.database(), state.storage_key(), key_required)
             .await
             .map_err(anyhow::Error::msg)?;
     }

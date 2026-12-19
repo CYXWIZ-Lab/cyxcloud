@@ -45,7 +45,7 @@ pub fn check_key_against(
             }
             if required {
                 return Err(
-                    "files must be encrypted before they reach the storage nodes in production: make a key once with `cyxcloud-gateway storage-key new FILE`, back it up, and start with --storage-key FILE"
+                    "this gateway must encrypt files before they reach the storage nodes (CYXCLOUD_ENV=production or --require-storage-key): make a key once with `cyxcloud-gateway storage-key new FILE`, back it up, and start with --storage-key FILE"
                         .into(),
                 );
             }
@@ -409,7 +409,7 @@ mod tests {
         let none: Vec<(String, i64)> = vec![];
         let mine = vec![(k.id().to_string(), 3)];
         let theirs = vec![(other.id().to_string(), 2)];
-        // No encrypted files: any key, or none outside production.
+        // No encrypted files: any key, or none unless a key is required.
         assert!(check_key_against(&none, None, false).is_ok());
         assert!(check_key_against(&none, Some(&k), true).is_ok());
         assert!(check_key_against(&none, None, true)

@@ -47,7 +47,13 @@ The gateway refuses to start, with a message that says what to do, when:
 | others can read the file (group/other bits on Unix; Everyone, Users or Authenticated Users on Windows) | the key is a secret |
 | stored files are sealed and no key is given | they could not be read |
 | stored files are sealed under another key id | the wrong backup was restored, or a rotation is half done |
-| `CYXCLOUD_ENV=production` and no key is given | production files must not reach nodes in the clear |
+| `CYXCLOUD_ENV=production` or `--require-storage-key` (`CYXCLOUD_REQUIRE_STORAGE_KEY=true`) and no key is given | real files must not reach nodes in the clear |
+
+Set `CYXCLOUD_REQUIRE_STORAGE_KEY=true` on every gateway that stores real data,
+also one behind a proxy that ends TLS (where `CYXCLOUD_ENV=production`, which
+wants TLS in the gateway itself, does not fit). Otherwise a restart that
+forgets the key, on a database with no encrypted file yet, would store new
+files unencrypted.
 
 At start it logs the key id and `aes_hardware=true|false` (whether the CPU has
 AES instructions; the code picks them at run time and works without them,

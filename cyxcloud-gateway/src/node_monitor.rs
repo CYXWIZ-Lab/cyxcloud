@@ -7,7 +7,9 @@
 //! - recovering -> online (5 min quarantine complete)
 
 use crate::state::AppState;
+use cyxcloud_core::{PARITY_SHARDS, TOTAL_SHARDS};
 use cyxcloud_metadata::{FaultToleranceConfig, MetadataService};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
@@ -65,10 +67,44 @@ pub struct NodeMonitorMetrics {
     pub check_cycles_completed: u64,
 }
 
+/// Online storage nodes needed for every chunk to survive losing any one
+/// node: shards are spread evenly, and a chunk is lost when a node held more
+/// than PARITY_SHARDS of its TOTAL_SHARDS shards.
+pub const NODES_TO_SURVIVE_ONE_LOSS: usize = TOTAL_SHARDS.div_ceil(PARITY_SHARDS);
+
+/// What the number of online nodes calls for in the log.
+#[derive(Debug, PartialEq, Eq)]
+enum NetworkSize {
+    /// Fewer than NODES_TO_SURVIVE_ONE_LOSS online (first seen, or changed)
+    TooSmall,
+    /// Back to enough after being too small
+    Enough,
+}
+
+/// Logged once per change, not every cycle: `previous` is the count of the
+/// last cycle (None on the first).
+fn network_size_change(previous: Option<usize>, online: usize) -> Option<NetworkSize> {
+    if previous == Some(online) {
+        return None;
+    }
+    if online < NODES_TO_SURVIVE_ONE_LOSS {
+        Some(NetworkSize::TooSmall)
+    } else if previous.is_some_and(|p| p < NODES_TO_SURVIVE_ONE_LOSS) {
+        Some(NetworkSize::Enough)
+    } else {
+        None
+    }
+}
+
+/// No count seen yet
+const NO_COUNT: usize = usize::MAX;
+
 /// Node lifecycle monitor
 pub struct NodeMonitor {
     config: NodeMonitorConfig,
     metrics: Arc<RwLock<NodeMonitorMetrics>>,
+    /// Online nodes at the last cycle (NO_COUNT before the first)
+    last_online: AtomicUsize,
 }
 
 impl NodeMonitor {
@@ -77,6 +113,7 @@ impl NodeMonitor {
         Self {
             config,
             metrics: Arc::new(RwLock::new(NodeMonitorMetrics::default())),
+            last_online: AtomicUsize::new(NO_COUNT),
         }
     }
 
@@ -208,6 +245,12 @@ impl NodeMonitor {
             }
         }
 
+        // Step 5: Say when too few nodes are online to lose one
+        match db.get_online_nodes().await {
+            Ok(nodes) => self.report_network_size(nodes.len()),
+            Err(e) => warn!(error = %e, "Failed to count online nodes"),
+        }
+
         // Update metrics
         let duration = start.elapsed();
         {
@@ -239,6 +282,27 @@ impl NodeMonitor {
         }
 
         Ok(())
+    }
+
+    /// Logs when the number of online nodes becomes too small for a chunk to
+    /// survive losing one node, and when it is enough again.
+    fn report_network_size(&self, online: usize) {
+        let previous = self.last_online.swap(online, Ordering::Relaxed);
+        let previous = (previous != NO_COUNT).then_some(previous);
+        match network_size_change(previous, online) {
+            Some(NetworkSize::TooSmall) => warn!(
+                online,
+                needed = NODES_TO_SURVIVE_ONE_LOSS,
+                "Too few storage nodes online to lose one: while fewer than {} are online, \
+                 one node going offline can make files unreadable until it returns",
+                NODES_TO_SURVIVE_ONE_LOSS
+            ),
+            Some(NetworkSize::Enough) => info!(
+                online,
+                "Enough storage nodes online again for every chunk to survive losing one"
+            ),
+            None => {}
+        }
     }
 
     /// Trigger chunk evacuation for a draining node
@@ -336,6 +400,31 @@ mod tests {
         let config = NodeMonitorConfig::default();
         assert_eq!(config.check_interval.as_secs(), 30);
         assert_eq!(config.fault_tolerance.offline_threshold.as_secs(), 5 * 60);
+    }
+
+    #[test]
+    fn four_nodes_are_needed_to_lose_one() {
+        // 14 shards, 4 of them parity: on 3 nodes one holds at least 5.
+        assert_eq!(NODES_TO_SURVIVE_ONE_LOSS, 4);
+    }
+
+    #[test]
+    fn the_network_size_is_reported_once_per_change() {
+        use NetworkSize::*;
+        // First cycle: only a small network is worth a line.
+        assert_eq!(network_size_change(None, 3), Some(TooSmall));
+        assert_eq!(network_size_change(None, 0), Some(TooSmall));
+        assert_eq!(network_size_change(None, 4), None);
+        // Unchanged: nothing, every 30 s.
+        assert_eq!(network_size_change(Some(3), 3), None);
+        assert_eq!(network_size_change(Some(5), 5), None);
+        // Still too small but changed: say the new count.
+        assert_eq!(network_size_change(Some(3), 2), Some(TooSmall));
+        // Falling below, and back.
+        assert_eq!(network_size_change(Some(4), 3), Some(TooSmall));
+        assert_eq!(network_size_change(Some(3), 4), Some(Enough));
+        // Large and changing: nothing.
+        assert_eq!(network_size_change(Some(6), 5), None);
     }
 
     #[test]
