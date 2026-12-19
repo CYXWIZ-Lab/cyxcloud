@@ -5,6 +5,7 @@
 //! - Prometheus metrics and health checking
 //! - Heartbeat service for central server registration
 //! - Command execution (repair, delete, transfer chunks)
+//! - Background purge of deleted shards from disk
 //! - P2P network announcements
 //! - CyxWiz API integration for machine management
 
@@ -19,6 +20,7 @@ pub mod datastream_client;
 pub mod health;
 pub mod machine_service;
 pub mod metrics;
+pub mod purge;
 pub mod status;
 pub mod symbols;
 pub mod training_executor;

@@ -10,11 +10,12 @@ use cyxcloud_core::chunk::ChunkId;
 use cyxcloud_core::error::{CyxCloudError, Result};
 use parking_lot::Mutex;
 use rocksdb::{
-    BlockBasedOptions, Cache, DBCompressionType, Options, ReadOptions, WriteBatch, WriteOptions, DB,
+    BlockBasedOptions, BottommostLevelCompaction, Cache, CompactOptions, DBCompressionType,
+    FlushOptions, Options, ReadOptions, WriteBatch, WriteOptions, DB, DEFAULT_COLUMN_FAMILY_NAME,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tracing::{debug, info};
 
 /// Column family names
@@ -28,11 +29,50 @@ const SIZE_PREFIX: &[u8] = b"size:";
 /// Present once every stored chunk has its size entry (stores written before
 /// size entries get them in one scan at the next open).
 const SIZES_INDEXED: &[u8] = b"sizes-indexed";
+/// Metadata entry `PURGE_PREFIX ++ chunk id`: the chunk was deleted and its
+/// bytes may still be in the store's files until the next purge (see
+/// `purge_deleted`). Written in the delete's batch, so a restart keeps it.
+/// Value: when the chunk was deleted (Unix nanoseconds, u64 LE).
+const PURGE_PREFIX: &[u8] = b"purge:";
+/// RocksDB's default target SST file size (open() keeps it): about what a
+/// compaction of one key's range rewrites.
+const SST_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// Locks that make a put's or delete's check and write one step per chunk id.
 const STRIPES: usize = 64;
 
 fn size_key(id: &[u8]) -> Vec<u8> {
     [SIZE_PREFIX, id].concat()
+}
+
+fn purge_key(id: &[u8]) -> Vec<u8> {
+    [PURGE_PREFIX, id].concat()
+}
+
+/// Whether a purge of `pending` deleted chunks compacts the whole chunk
+/// range: when compacting each deleted key's range would rewrite about as
+/// much as the store holds (chunk ids are hashes, so deleted keys are spread
+/// over the whole range and their ranges do not merge).
+fn purge_whole_range(pending: usize, bytes_used: u64) -> bool {
+    (pending as u64).saturating_mul(SST_FILE_BYTES) >= bytes_used
+}
+
+/// A deleted chunk waiting for a purge.
+struct PendingPurge {
+    /// The chunk's key
+    key: Box<[u8]>,
+    /// Its purge entry's value (when it was deleted)
+    stamp: Box<[u8]>,
+}
+
+/// What one purge did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PurgeReport {
+    /// Deleted chunks whose bytes were removed from the store's files
+    pub chunks: usize,
+    /// The whole chunk range was compacted (else only the deleted keys')
+    pub whole_range: bool,
+    /// How long the purge took
+    pub elapsed: Duration,
 }
 
 fn read_u64(bytes: &[u8]) -> Option<u64> {
@@ -253,12 +293,100 @@ impl RocksDbBackend {
             .expect("Metadata column family should exist")
     }
 
-    /// Compact the database (call periodically for performance)
-    pub fn compact(&self) {
-        info!("Starting database compaction");
+    /// Flush every column family's memtable to SST files. The write-ahead
+    /// log is shared by the families, and a log file is removed only once
+    /// no family needs it, so the default family is flushed too.
+    fn flush_all(&self) -> Result<()> {
+        let mut opts = FlushOptions::default();
+        opts.set_wait(true);
+        let default = Self::cf(&self.db, DEFAULT_COLUMN_FAMILY_NAME)?;
         self.db
-            .compact_range_cf(&self.cf_chunks(), None::<&[u8]>, None::<&[u8]>);
-        info!("Database compaction complete");
+            .flush_cfs_opt(&[&self.cf_chunks(), &self.cf_metadata(), &default], &opts)
+            .map_err(|e| CyxCloudError::Storage(format!("Flush failed: {}", e)))
+    }
+
+    /// The deleted chunks waiting for a purge.
+    fn pending_purges(&self) -> Result<Vec<PendingPurge>> {
+        let mode = rocksdb::IteratorMode::From(PURGE_PREFIX, rocksdb::Direction::Forward);
+        let mut pending = Vec::new();
+        for item in self.db.iterator_cf(&self.cf_metadata(), mode) {
+            let (key, stamp) =
+                item.map_err(|e| CyxCloudError::Storage(format!("Scan failed: {}", e)))?;
+            let Some(id) = key.strip_prefix(PURGE_PREFIX) else {
+                break;
+            };
+            pending.push(PendingPurge {
+                key: Box::from(id),
+                stamp,
+            });
+        }
+        Ok(pending)
+    }
+
+    /// Remove the bytes of deleted chunks from the store's files. A delete
+    /// only writes a tombstone: the old bytes stay in the write-ahead log
+    /// and in SST files until a flush and a compaction drop them. Returns
+    /// None when no delete is waiting. Blocks for the flush and the
+    /// compaction (run it off the async threads); reads, writes and
+    /// RocksDB's own compactions go on meanwhile.
+    pub fn purge_deleted(&self) -> Result<Option<PurgeReport>> {
+        let pending = self.pending_purges()?;
+        if pending.is_empty() {
+            return Ok(None);
+        }
+        let whole_range = purge_whole_range(pending.len(), self.bytes_used.load(Ordering::Relaxed));
+        self.purge(&pending, whole_range).map(Some)
+    }
+
+    fn purge(&self, pending: &[PendingPurge], whole_range: bool) -> Result<PurgeReport> {
+        let start = Instant::now();
+
+        // Memtables to SST files: a value deleted while still in the
+        // memtable is dropped here, and the log files holding the deleted
+        // values are no longer needed and get removed.
+        self.flush_all()?;
+
+        // Compaction drops a tombstone and the values it hides once it
+        // reaches the bottommost level; ForceOptimized makes RocksDB rewrite
+        // that level too (by default it skips it without a compaction
+        // filter), once per file.
+        let mut opts = CompactOptions::default();
+        opts.set_exclusive_manual_compaction(false);
+        opts.set_bottommost_level_compaction(BottommostLevelCompaction::ForceOptimized);
+        let chunks = self.cf_chunks();
+        if whole_range {
+            self.db
+                .compact_range_cf_opt(&chunks, None::<&[u8]>, None::<&[u8]>, &opts);
+        } else {
+            for p in pending {
+                self.db
+                    .compact_range_cf_opt(&chunks, Some(&p.key), Some(&p.key), &opts);
+            }
+        }
+
+        // Clear the entries this purge covered. A chunk deleted again since
+        // (stored again, then deleted) has a newer stamp and waits for the
+        // next purge.
+        let meta = self.cf_metadata();
+        for p in pending {
+            let _guard = self.stripe(&p.key).lock();
+            let entry = purge_key(&p.key);
+            let current = self
+                .db
+                .get_pinned_cf(&meta, &entry)
+                .map_err(|e| CyxCloudError::Storage(format!("Read failed: {}", e)))?;
+            if current.as_deref() == Some(&*p.stamp) {
+                self.db
+                    .delete_cf(&meta, &entry)
+                    .map_err(|e| CyxCloudError::Storage(format!("Delete failed: {}", e)))?;
+            }
+        }
+
+        Ok(PurgeReport {
+            chunks: pending.len(),
+            whole_range,
+            elapsed: start.elapsed(),
+        })
     }
 }
 
@@ -347,9 +475,14 @@ impl StorageBackendSync for RocksDbBackend {
             return Ok(false);
         };
 
+        // The bytes stay in the store's files until the next purge.
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as u64);
         let mut batch = WriteBatch::default();
         batch.delete_cf(&self.cf_chunks(), key);
         batch.delete_cf(&self.cf_metadata(), size_key(key));
+        batch.put_cf(&self.cf_metadata(), purge_key(key), stamp.to_le_bytes());
         self.db
             .write(batch)
             .map_err(|e| CyxCloudError::Storage(format!("Delete failed: {}", e)))?;
@@ -425,9 +558,7 @@ impl StorageBackendSync for RocksDbBackend {
     }
 
     fn flush(&self) -> Result<()> {
-        self.db
-            .flush()
-            .map_err(|e| CyxCloudError::Storage(format!("Flush failed: {}", e)))?;
+        self.flush_all()?;
 
         debug!("Flushed storage to disk");
         Ok(())
@@ -552,6 +683,170 @@ mod tests {
         backend.put(id, Bytes::from_static(b"good")).unwrap();
         let s = backend.stats().unwrap();
         assert_eq!((s.chunk_count, s.bytes_used), (1, 4));
+    }
+
+    /// How often `marker` appears in the store's files (the empty LOCK
+    /// file is held by the open store and skipped).
+    fn occurrences_on_disk(dir: &Path, marker: &[u8]) -> usize {
+        let mut count = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if !path.is_file() || path.file_name().is_some_and(|n| n == "LOCK") {
+                continue;
+            }
+            // RocksDB may remove a file (its own compactions) meanwhile.
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => panic!("cannot read {}: {e}", path.display()),
+            };
+            count += bytes.windows(marker.len()).filter(|w| *w == marker).count();
+        }
+        count
+    }
+
+    /// A chunk value that carries `marker` once, amid other bytes.
+    fn marked_value(marker: &[u8]) -> Bytes {
+        let filler: Vec<u8> = (0..32 * 1024u32).map(|i| (i % 251) as u8).collect();
+        Bytes::from([&filler[..], marker, &filler[..]].concat())
+    }
+
+    /// Uncompressed, so a scan of the files sees every stored value.
+    fn open_uncompressed(dir: &Path) -> RocksDbBackend {
+        RocksDbBackend::open(StorageConfig::new(dir).with_compression(false)).unwrap()
+    }
+
+    #[test]
+    fn a_purge_removes_deleted_bytes_from_every_file() {
+        for whole_range in [false, true] {
+            let temp_dir = TempDir::new().unwrap();
+            let backend = open_uncompressed(temp_dir.path());
+            let (in_sst, in_log, kept) = (
+                &b"MARKER-deleted-from-an-sst-file"[..],
+                &b"MARKER-deleted-from-the-log"[..],
+                &b"MARKER-kept-chunk"[..],
+            );
+            let (a, b, k) = (
+                ChunkId::from_data(in_sst),
+                ChunkId::from_data(in_log),
+                ChunkId::from_data(kept),
+            );
+            backend.put(a, marked_value(in_sst)).unwrap();
+            backend.put(k, marked_value(kept)).unwrap();
+            backend.flush().unwrap(); // a and k now in an SST file
+            backend.put(b, marked_value(in_log)).unwrap(); // b in the log only
+            assert!(backend.delete(a).unwrap());
+            assert!(backend.delete(b).unwrap());
+
+            // The scan sees the bytes a delete leaves behind.
+            assert!(occurrences_on_disk(temp_dir.path(), in_sst) > 0);
+            assert!(occurrences_on_disk(temp_dir.path(), in_log) > 0);
+
+            let pending = backend.pending_purges().unwrap();
+            assert_eq!(pending.len(), 2);
+            let report = backend.purge(&pending, whole_range).unwrap();
+            assert_eq!((report.chunks, report.whole_range), (2, whole_range));
+
+            assert_eq!(
+                occurrences_on_disk(temp_dir.path(), in_sst),
+                0,
+                "whole_range {whole_range}: deleted bytes left in an SST file"
+            );
+            assert_eq!(
+                occurrences_on_disk(temp_dir.path(), in_log),
+                0,
+                "whole_range {whole_range}: deleted bytes left in the log"
+            );
+            // The scan also reads SST files: the kept chunk is found there.
+            assert!(occurrences_on_disk(temp_dir.path(), kept) > 0);
+            assert_eq!(backend.get(k).unwrap().unwrap(), marked_value(kept));
+            let s = backend.stats().unwrap();
+            assert_eq!(
+                (s.chunk_count, s.bytes_used),
+                (1, marked_value(kept).len() as u64)
+            );
+            assert_eq!(
+                backend.purge_deleted().unwrap(),
+                None,
+                "nothing left to purge"
+            );
+        }
+    }
+
+    #[test]
+    fn a_delete_waits_for_its_purge_across_a_restart() {
+        let temp_dir = TempDir::new().unwrap();
+        let marker = &b"MARKER-deleted-before-a-restart"[..];
+        let id = ChunkId::from_data(marker);
+        {
+            let backend = open_uncompressed(temp_dir.path());
+            backend.put(id, marked_value(marker)).unwrap();
+            backend.flush().unwrap();
+            assert!(backend.delete(id).unwrap());
+        }
+        let backend = open_uncompressed(temp_dir.path());
+        assert!(occurrences_on_disk(temp_dir.path(), marker) > 0);
+        let report = backend
+            .purge_deleted()
+            .unwrap()
+            .expect("the delete is still pending");
+        assert_eq!(report.chunks, 1);
+        assert_eq!(occurrences_on_disk(temp_dir.path(), marker), 0);
+    }
+
+    #[test]
+    fn chunks_not_deleted_survive_a_purge_intact() {
+        for whole_range in [false, true] {
+            let temp_dir = TempDir::new().unwrap();
+            let backend = open_uncompressed(temp_dir.path());
+            let ids: Vec<ChunkId> = (0..20u8).map(|i| ChunkId::from_data(&[i])).collect();
+            let value = |i: usize| Bytes::from(vec![i as u8; 10_000 + i]);
+            for (i, id) in ids.iter().enumerate() {
+                backend.put(*id, value(i)).unwrap();
+            }
+            backend.flush().unwrap();
+            for id in ids.iter().step_by(2) {
+                assert!(backend.delete(*id).unwrap());
+            }
+            let pending = backend.pending_purges().unwrap();
+            backend.purge(&pending, whole_range).unwrap();
+            let mut kept_bytes = 0;
+            for (i, id) in ids.iter().enumerate() {
+                if i % 2 == 0 {
+                    assert_eq!(backend.get(*id).unwrap(), None);
+                } else {
+                    assert_eq!(backend.get(*id).unwrap().unwrap(), value(i));
+                    kept_bytes += value(i).len() as u64;
+                }
+            }
+            let s = backend.stats().unwrap();
+            assert_eq!((s.chunk_count, s.bytes_used), (10, kept_bytes));
+        }
+    }
+
+    #[test]
+    fn a_chunk_deleted_again_during_a_purge_waits_for_the_next() {
+        let (backend, _dir) = create_test_backend();
+        let id = ChunkId::from_data(b"again");
+        backend.put(id, Bytes::from_static(b"first")).unwrap();
+        backend.delete(id).unwrap();
+        let pending = backend.pending_purges().unwrap();
+        std::thread::sleep(Duration::from_millis(2)); // a later stamp
+        backend.put(id, Bytes::from_static(b"first")).unwrap();
+        backend.delete(id).unwrap();
+        backend.purge(&pending, false).unwrap();
+        assert_eq!(backend.pending_purges().unwrap().len(), 1);
+        assert_eq!(backend.purge_deleted().unwrap().map(|r| r.chunks), Some(1));
+        assert!(backend.pending_purges().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_purge_compacts_the_whole_range_when_that_rewrites_less() {
+        assert!(purge_whole_range(1, 0));
+        assert!(purge_whole_range(1, SST_FILE_BYTES));
+        assert!(!purge_whole_range(1, SST_FILE_BYTES + 1));
+        assert!(!purge_whole_range(10, 100 * SST_FILE_BYTES));
+        assert!(purge_whole_range(100, 100 * SST_FILE_BYTES));
     }
 
     #[test]

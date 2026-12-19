@@ -7,6 +7,14 @@ When the gateway has a storage key, every new file reaches the node encrypted
 and the node cannot read it (`storage_key.md`). It can still read shards of
 files stored before the key, until the operator runs `reencrypt`.
 
+When the server deletes a shard (its file was deleted, or `reencrypt` replaced
+the plain copy), the node stops serving it at once, but its bytes stay in the
+store's files until a background purge removes them. The node checks every
+5 minutes and purges only when shards were deleted; on a large store a purge
+can take a while. Each purge logs `Purged deleted shards from disk`. A delete
+still waiting for its purge is kept across a restart. As with any deleted
+file, the disk itself may keep the old blocks until they are overwritten.
+
 ## Five commands
 
 ```

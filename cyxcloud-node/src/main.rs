@@ -273,6 +273,12 @@ async fn main() -> anyhow::Result<()> {
     });
     info!("Health checker started");
 
+    // Deleted shards leave their bytes in the store's files until a purge
+    tokio::spawn(cyxcloud_node::purge::run(
+        storage.clone(),
+        cyxcloud_node::purge::PURGE_INTERVAL,
+    ));
+
     // ========================================
     // Sign-in:
     // - CyxWiz API: the account sign-in registers the machine once; the

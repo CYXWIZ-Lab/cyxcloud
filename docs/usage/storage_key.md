@@ -106,7 +106,8 @@ DATABASE_URL=... cyxcloud-gateway --storage-key /etc/cyxcloud/storage.key reencr
 For each plain file it reads the file, seals it, stores the sealed shards
 beside the plain ones, reads them back and checks them against the file's
 hash, switches the file to the sealed copy, and only then deletes the plain
-shards from their nodes (a shard another file shares is kept). It can be
+shards from their nodes (a shard another file shares is kept; a node removes
+a deleted shard's bytes from its disk a few minutes later, `node.md`). It can be
 stopped at any point and run again: a file is always readable, and the next
 run removes what an interrupted one left. It needs the storage nodes online
 and the gateway's node secrets in the database (it loads them as the gateway
