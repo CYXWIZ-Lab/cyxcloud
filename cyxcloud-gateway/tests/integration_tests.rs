@@ -208,7 +208,13 @@ async fn test_object_overwrite() {
         .await
         .unwrap();
     state
-        .put_object_as(OWNER, "bucket", "key", Bytes::from("version2"), "text/plain")
+        .put_object_as(
+            OWNER,
+            "bucket",
+            "key",
+            Bytes::from("version2"),
+            "text/plain",
+        )
         .await
         .unwrap();
 
@@ -221,7 +227,13 @@ async fn test_object_in_nonexistent_bucket() {
     let state = Arc::new(AppState::new());
 
     let result = state
-        .put_object_as(OWNER, "no-such-bucket", "key", Bytes::from("data"), "text/plain")
+        .put_object_as(
+            OWNER,
+            "no-such-bucket",
+            "key",
+            Bytes::from("data"),
+            "text/plain",
+        )
         .await;
     assert!(result.is_err());
 }
@@ -256,7 +268,8 @@ async fn test_list_objects_with_prefix() {
     state.create_bucket("bucket", OWNER).await.unwrap();
 
     state
-        .put_object_as(OWNER, 
+        .put_object_as(
+            OWNER,
             "bucket",
             "docs/readme.md",
             Bytes::from("readme"),
@@ -265,7 +278,8 @@ async fn test_list_objects_with_prefix() {
         .await
         .unwrap();
     state
-        .put_object_as(OWNER, 
+        .put_object_as(
+            OWNER,
             "bucket",
             "docs/guide.md",
             Bytes::from("guide"),
@@ -274,7 +288,13 @@ async fn test_list_objects_with_prefix() {
         .await
         .unwrap();
     state
-        .put_object_as(OWNER, "bucket", "images/logo.png", Bytes::from("img"), "image/png")
+        .put_object_as(
+            OWNER,
+            "bucket",
+            "images/logo.png",
+            Bytes::from("img"),
+            "image/png",
+        )
         .await
         .unwrap();
 
@@ -294,7 +314,13 @@ async fn test_delete_bucket_non_empty() {
     let state = Arc::new(AppState::new());
     state.create_bucket("bucket", OWNER).await.unwrap();
     state
-        .put_object_as(OWNER, "bucket", "file.txt", Bytes::from("data"), "text/plain")
+        .put_object_as(
+            OWNER,
+            "bucket",
+            "file.txt",
+            Bytes::from("data"),
+            "text/plain",
+        )
         .await
         .unwrap();
 
@@ -348,7 +374,13 @@ async fn test_concurrent_read_write() {
     let state = Arc::new(AppState::new());
     state.create_bucket("rw", OWNER).await.unwrap();
     state
-        .put_object_as(OWNER, "rw", "shared.txt", Bytes::from("initial"), "text/plain")
+        .put_object_as(
+            OWNER,
+            "rw",
+            "shared.txt",
+            Bytes::from("initial"),
+            "text/plain",
+        )
         .await
         .unwrap();
 
@@ -391,7 +423,13 @@ async fn test_large_object() {
 
     let data = Bytes::from(vec![42u8; 1024 * 1024]);
     state
-        .put_object_as(OWNER, "large", "big.bin", data.clone(), "application/octet-stream")
+        .put_object_as(
+            OWNER,
+            "large",
+            "big.bin",
+            data.clone(),
+            "application/octet-stream",
+        )
         .await
         .unwrap();
 

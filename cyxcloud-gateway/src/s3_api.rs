@@ -8,6 +8,7 @@
 
 #![allow(unused_imports)]
 
+use crate::auth::AuthService;
 use axum::{
     body::Body,
     extract::{Extension, Path, Query, Request, State},
@@ -18,7 +19,6 @@ use axum::{
     Router,
 };
 use bytes::Bytes;
-use crate::auth::AuthService;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use thiserror::Error;
@@ -295,7 +295,13 @@ async fn require_bucket_owner(
         return S3Error::AccessDenied.into_response();
     }
     // Inside the nest the path starts at the bucket: /<bucket>[/<key>].
-    let bucket = req.uri().path().trim_start_matches('/').split('/').next().unwrap_or("");
+    let bucket = req
+        .uri()
+        .path()
+        .trim_start_matches('/')
+        .split('/')
+        .next()
+        .unwrap_or("");
     if bucket != bucket_for_user(&claims.sub) {
         info!(user = %claims.sub, bucket = %bucket, "S3 request for another user's bucket refused");
         return S3Error::AccessDenied.into_response();
@@ -772,7 +778,12 @@ mod tests {
                 .expect("token")
         }
 
-        async fn status(router: &Router, method: &str, path: &str, token: Option<&str>) -> StatusCode {
+        async fn status(
+            router: &Router,
+            method: &str,
+            path: &str,
+            token: Option<&str>,
+        ) -> StatusCode {
             let mut req = HttpRequest::builder().method(method).uri(path);
             if let Some(t) = token {
                 req = req.header(header::AUTHORIZATION, format!("Bearer {t}"));
@@ -788,8 +799,14 @@ mod tests {
         #[tokio::test]
         async fn no_token_is_refused() {
             let (router, _) = app();
-            assert_eq!(status(&router, "PUT", "/user-u1", None).await, StatusCode::UNAUTHORIZED);
-            assert_eq!(status(&router, "GET", "/user-u1/a.txt", None).await, StatusCode::UNAUTHORIZED);
+            assert_eq!(
+                status(&router, "PUT", "/user-u1", None).await,
+                StatusCode::UNAUTHORIZED
+            );
+            assert_eq!(
+                status(&router, "GET", "/user-u1/a.txt", None).await,
+                StatusCode::UNAUTHORIZED
+            );
         }
 
         #[tokio::test]
@@ -805,16 +822,27 @@ mod tests {
         async fn a_user_reaches_only_their_bucket() {
             let (router, state) = app();
             let mine = token(&state, "u1");
-            assert_eq!(status(&router, "PUT", "/user-u1", Some(&mine)).await, StatusCode::OK);
-            assert_eq!(status(&router, "GET", "/user-u1", Some(&mine)).await, StatusCode::OK);
+            assert_eq!(
+                status(&router, "PUT", "/user-u1", Some(&mine)).await,
+                StatusCode::OK
+            );
+            assert_eq!(
+                status(&router, "GET", "/user-u1", Some(&mine)).await,
+                StatusCode::OK
+            );
             let theirs = token(&state, "u2");
-            assert_eq!(status(&router, "GET", "/user-u1", Some(&theirs)).await, StatusCode::FORBIDDEN);
+            assert_eq!(
+                status(&router, "GET", "/user-u1", Some(&theirs)).await,
+                StatusCode::FORBIDDEN
+            );
             assert_eq!(
                 status(&router, "GET", "/user-u1/a.txt", Some(&theirs)).await,
                 StatusCode::FORBIDDEN
             );
-            assert_eq!(status(&router, "PUT", "/other", Some(&mine)).await, StatusCode::FORBIDDEN);
+            assert_eq!(
+                status(&router, "PUT", "/other", Some(&mine)).await,
+                StatusCode::FORBIDDEN
+            );
         }
     }
-
 }
