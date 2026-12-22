@@ -4,7 +4,7 @@ CyxCloud is a distributed storage network for ML datasets, providing secure, red
 
 ## Overview
 
-CyxCloud distributes data across multiple storage nodes using Reed-Solomon erasure coding, ensuring data availability even if some nodes go offline. Node operators stake CYXWIZ tokens and earn rewards for providing reliable storage.
+CyxCloud distributes data across multiple storage nodes using Reed-Solomon erasure coding, ensuring data availability even if some nodes go offline.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -58,13 +58,9 @@ Pre-built binaries for all platforms:
 
 | Component | Description | Port |
 |-----------|-------------|------|
-| **cyxcloud-gateway** | S3 API, request routing | 8080 (HTTP), 50051 (gRPC) |
+| **cyxcloud-gateway** | S3 API, request routing, sign-in | 8080 (HTTP), 50051 (gRPC) |
 | **cyxcloud-node** | Storage node, chunk storage | 50052 (gRPC) |
 | **cyxcloud-cli** | Command-line client for file operations | - |
-
-## Payments
-
-The Solana integration (on-chain subscriptions, node staking, CYXWIZ token rewards) was removed on 2026-11-04. Storage plans and node rewards move to account credits.
 
 ## Quick Start
 
@@ -423,4 +419,5 @@ MIT License - see [LICENSE](LICENSE) for details.
 
 ## Links
 
-- [CyxWiz Main Project](../README.md)
+- [CYXWIZ website](https://cyxwiz.ai)
+- [CyxWiz Engine](https://github.com/CYXWIZ-Lab/CYXWIZ)
