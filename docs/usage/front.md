@@ -1,6 +1,6 @@
 # The front door (`cyxwiz-front`)
 
-One address for the whole CyxWiz server side (TOFIX168). Every client — the
+One address for the whole CyxWiz server side. Every client — the
 Engine, the `cyxcloud` CLI, storage and server nodes, the website — talks to
 the front door; the front door talks to the services on a private network.
 
@@ -133,4 +133,4 @@ silently change the door.
 
 ## Not there yet
 
-- Limits shared across several doors (Redis), per-account quotas (TOFIX176 P6).
+- Limits shared across several doors (Redis), per-account quotas.

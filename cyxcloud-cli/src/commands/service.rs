@@ -442,16 +442,16 @@ mod tests {
     #[test]
     fn the_systemd_unit_runs_the_node_with_its_config_and_restarts_it() {
         let unit = systemd_unit(
-            Path::new("/home/mrcj/.local/bin/cyxcloud-node"),
-            Path::new("/home/mrcj/.cyxcloud/node/config.toml"),
-            Path::new("/home/mrcj/.cyxcloud/node/node.log"),
-            Path::new("/home/mrcj/.cyxcloud/node"),
+            Path::new("/home/user/.local/bin/cyxcloud-node"),
+            Path::new("/home/user/.cyxcloud/node/config.toml"),
+            Path::new("/home/user/.cyxcloud/node/node.log"),
+            Path::new("/home/user/.cyxcloud/node"),
         );
         assert!(unit.contains(
-            "ExecStart=/home/mrcj/.local/bin/cyxcloud-node --config /home/mrcj/.cyxcloud/node/config.toml"
+            "ExecStart=/home/user/.local/bin/cyxcloud-node --config /home/user/.cyxcloud/node/config.toml"
         ));
         assert!(unit.contains("Restart=on-failure"));
-        assert!(unit.contains("StandardOutput=append:/home/mrcj/.cyxcloud/node/node.log"));
+        assert!(unit.contains("StandardOutput=append:/home/user/.cyxcloud/node/node.log"));
         assert!(unit.contains("WantedBy=default.target"));
         assert!(unit.contains("After=network-online.target"));
     }
@@ -473,9 +473,9 @@ mod tests {
     fn the_launchd_plist_is_xml_with_the_arguments_and_keepalive() {
         let plist = launchd_plist(
             Path::new("/usr/local/bin/cyxcloud-node"),
-            Path::new("/Users/mrcj/.cyxcloud/node/config.toml"),
-            Path::new("/Users/mrcj/.cyxcloud/node/node.log"),
-            Path::new("/Users/mrcj/.cyxcloud/node"),
+            Path::new("/Users/user/.cyxcloud/node/config.toml"),
+            Path::new("/Users/user/.cyxcloud/node/node.log"),
+            Path::new("/Users/user/.cyxcloud/node"),
         );
         assert!(plist.contains("<string>ai.cyxwiz.cyxcloud-node</string>"));
         assert!(plist.contains(

@@ -25,7 +25,7 @@ cyxcloud config set server HOST
   can still be set one by one.
 - Plain `http://` (and a bare `HOST`) is allowed only to this machine or a
   private network: loopback, 10/8, 172.16/12, 192.168/16, 169.254/16,
-  100.64/10, fc00::/7, fe80::/10, and LAN names (one label like `hp-linux`, or
+  100.64/10, fc00::/7, fe80::/10, and LAN names (one label like `node-a`, or
   `.local`, `.lan`, `.internal`, `.home.arpa`). Anything else is refused
   with "use the server's https:// address": a sign-in token would cross the
   internet unencrypted. Setting a plain LAN server prints a one-line note.

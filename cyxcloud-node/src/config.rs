@@ -734,7 +734,7 @@ mod tests {
         let mut config = NodeConfig::default();
         config.storage.data_dir = temp_dir.path().to_path_buf();
 
-        config.central.address = "http://192.168.1.180:8000".into();
+        config.central.address = "http://192.168.0.10:8000".into();
         assert!(config.validate().is_ok(), "a LAN server may be plain");
         config.central.address = "https://cloud.cyxwiz.ai".into();
         assert!(config.validate().is_ok());

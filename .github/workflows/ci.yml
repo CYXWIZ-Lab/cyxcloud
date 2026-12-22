@@ -95,7 +95,7 @@ jobs:
   # quinn-proto, aws-lc-sys, sqlx 0.7, curve25519-dalek 3 ...). The dependency
   # refresh is TOFIX175 step 7; when it lands, remove `continue-on-error`.
   audit:
-    name: Security advisories (cargo audit, advisory only until TOFIX175 step 7)
+    name: Security advisories (cargo audit, advisory only for now)
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:

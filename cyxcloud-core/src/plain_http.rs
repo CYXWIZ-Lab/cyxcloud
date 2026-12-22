@@ -8,7 +8,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// Whether plain http:// may be used to reach `host` (a name or an IP, an
 /// IPv6 address with or without brackets): this machine, a private or
-/// link-local address, or a LAN name (one label, as `hp-linux` or a compose
+/// link-local address, or a LAN name (one label, as `node-a` or a compose
 /// service like `gateway`, or under .local, .lan, .internal, .home.arpa).
 pub fn allowed(host: &str) -> bool {
     let host = host.trim().trim_start_matches('[').trim_end_matches(']');
@@ -118,13 +118,13 @@ mod tests {
             "10.1.2.3",
             "172.16.0.9",
             "172.31.255.1",
-            "192.168.1.180",
+            "192.168.0.10",
             "169.254.10.1",
             "100.100.1.2",
             "fd12:3456::1",
             "fe80::1",
-            "::ffff:192.168.1.5",
-            "hp-linux",
+            "::ffff:192.168.0.5",
+            "node-a",
             "gateway",
             "nas.local",
             "box.lan",
@@ -155,10 +155,10 @@ mod tests {
     #[test]
     fn urls_are_judged_by_their_host() {
         assert!(check_url("https://8.8.8.8").is_ok());
-        assert!(check_url("http://192.168.1.180:8000").is_ok());
+        assert!(check_url("http://192.168.0.10:8000").is_ok());
         assert!(check_url("http://[::1]:8000/api").is_ok());
         assert!(check_url("http://gateway:50060").is_ok());
-        assert!(check_url("192.168.1.180").is_ok());
+        assert!(check_url("192.168.0.10").is_ok());
         let err = check_url("http://cloud.cyxwiz.ai:8000").unwrap_err();
         assert!(err.contains("https://"), "{err}");
         assert!(check_url("http://user@203.0.113.9/x").is_err());
@@ -174,24 +174,21 @@ mod tests {
             "http://0x8080808/",              // 8.8.8.8 in hex
             "http://8%2e8%2e8%2e8/",          // percent-encoded dots
             "http://evil\u{3002}com/",        // a full-width dot
-            r"http://evil.com\@192.168.1.1/", // `\` ends the host
+            r"http://evil.com\@192.168.0.1/", // `\` ends the host
         ] {
             assert!(check_url(url).is_err(), "{url} must be refused");
         }
         assert_eq!(url_host("http://134744072/").as_deref(), Some("8.8.8.8"));
         assert_eq!(
-            url_host(r"http://evil.com\@192.168.1.1/").as_deref(),
+            url_host(r"http://evil.com\@192.168.0.1/").as_deref(),
             Some("evil.com")
         );
         assert_eq!(url_host("http://[::1]:8000/x").as_deref(), Some("::1"));
         assert_eq!(
-            url_host("192.168.1.180:8000").as_deref(),
-            Some("192.168.1.180")
+            url_host("192.168.0.10:8000").as_deref(),
+            Some("192.168.0.10")
         );
-        assert_eq!(
-            url_host("http://Hp-Linux.:8000").as_deref(),
-            Some("hp-linux.")
-        );
+        assert_eq!(url_host("http://Node-A.:8000").as_deref(), Some("node-a."));
     }
 
     #[test]
@@ -200,7 +197,7 @@ mod tests {
         assert!(is_loopback("127.0.0.1"));
         assert!(is_loopback("[::1]"));
         assert!(is_loopback("localhost."));
-        assert!(!is_loopback("192.168.1.180"));
-        assert!(!is_loopback("hp-linux"));
+        assert!(!is_loopback("192.168.0.10"));
+        assert!(!is_loopback("node-a"));
     }
 }

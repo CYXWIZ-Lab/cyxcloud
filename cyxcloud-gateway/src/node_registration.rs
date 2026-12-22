@@ -93,7 +93,7 @@ mod tests {
     use cyxcloud_core::node_identity::NodeKey;
     use cyxcloud_protocol::node::{NodeInfo, NodeProof};
 
-    const ADDR: &str = "192.168.1.180:50051";
+    const ADDR: &str = "10.0.0.20:50051";
     const NOW: i64 = 1_800_000_000;
 
     fn signed_request(key: &NodeKey, addr: &str, at: i64) -> RegisterNodeRequest {

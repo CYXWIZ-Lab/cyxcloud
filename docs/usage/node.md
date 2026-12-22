@@ -4,7 +4,7 @@ Offer disk space to CyxCloud from any machine (Linux, macOS, Windows) with the
 `cyxcloud` CLI. The node holds shards of other people's files: never a whole
 file, and the server checks every shard it reads back against its hash.
 Client-side encryption, so that a node cannot read the shards either, is
-TOFIX176 P3.
+still to come.
 
 ## Five commands
 
@@ -16,8 +16,8 @@ cyxcloud node status                  # what it is doing
 cyxcloud doctor                       # what is wrong, and what to do
 ```
 
-`HOST` is the server's host name or IP (dev stack: `localhost`, the HP setup:
-`192.168.1.180`). An `https://` address means one front door for everything.
+`HOST` is the server's host name or IP (dev stack: `localhost`, a LAN server:
+`192.168.0.10`). An `https://` address means one front door for everything.
 For a server with a private CA (a test server, `tls.md`), sign in with
 `cyxcloud login --server https://HOST --ca-cert ca.crt` first: `node init`
 writes that CA into the node's `[network] tls_ca_cert`, and the node uses it
@@ -86,12 +86,12 @@ node to another account is `node init --force`).
 - `logs [-n 50] [-f]` prints the log without colour codes and without any line
   that mentions a password.
 
-Example (this PC, 2026-10-26):
+Example:
 
 ```
-  cloud-node-pc · 2bd0ae5a · ONLINE for 8 min
-  machine     Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz (6 cores, 12 threads) · 48 GB RAM · Windows 11 (26200) · host CJ_PC
-  storage     D:/dev/cyxwiz_web/deploy/local/data/cloud-node · 19 MB used of 20 GB offered (36 GB free on the disk)
+  node-a · 2bd0ae5a · ONLINE for 8 min
+  machine     x86-64 CPU (6 cores, 12 threads) · 16 GB RAM · Windows 11 · host NODE-A
+  storage     C:/Users/user/.cyxcloud/node/data · 19 MB used of 20 GB offered (36 GB free on the disk)
   shards      91 held
   server      http://localhost:50060 · heartbeat 6 s ago
   listening   127.0.0.1:50070
@@ -124,10 +124,10 @@ administrator rights (and, for a service, a service control handler in the
 daemon); install prints the `netsh` line that opens the node's port for
 other machines, to run as administrator.
 
-## Not there yet (TOFIX177 slice 2)
+## Not there yet
 
-- `cyxcloud node upgrade` (signed releases, TOFIX175).
-- Reputation and audits in `node status` (TOFIX176 P4, P8).
+- `cyxcloud node upgrade` (signed releases).
+- Reputation and audits in `node status`.
 - The API still takes the machine's owner from the request body, and several
-  of its machine routes need no sign-in (TOFIX183); the node already sends
+  of its machine routes need no sign-in; the node already sends
   its account sign-in when it registers.

@@ -83,7 +83,7 @@ pub fn print_plain_note(url: &str) {
     }
 }
 
-/// Host part of a URL ("http://192.168.1.116:50060" -> "192.168.1.116").
+/// Host part of a URL ("http://10.0.0.10:50060" -> "10.0.0.10").
 pub use cyxcloud_core::plain_http::url_host;
 
 /// Port of a URL, or the scheme's default.
@@ -149,10 +149,10 @@ mod tests {
 
     #[test]
     fn a_plain_host_maps_to_the_three_service_ports() {
-        let u = urls_for_server("192.168.1.116").unwrap();
-        assert_eq!(u.gateway_http, "http://192.168.1.116:8180");
-        assert_eq!(u.gateway_grpc, "http://192.168.1.116:50060");
-        assert_eq!(u.api, "http://192.168.1.116:3002");
+        let u = urls_for_server("10.0.0.10").unwrap();
+        assert_eq!(u.gateway_http, "http://10.0.0.10:8180");
+        assert_eq!(u.gateway_grpc, "http://10.0.0.10:50060");
+        assert_eq!(u.api, "http://10.0.0.10:3002");
         assert_eq!(
             urls_for_server("http://localhost/").unwrap().api,
             "http://localhost:3002"
@@ -169,10 +169,10 @@ mod tests {
 
     #[test]
     fn an_http_address_with_a_port_is_a_front_door_without_tls() {
-        let u = urls_for_server("http://192.168.1.216:8000").unwrap();
-        assert_eq!(u.gateway_http, "http://192.168.1.216:8000");
-        assert_eq!(u.gateway_grpc, "http://192.168.1.216:8000");
-        assert_eq!(u.api, "http://192.168.1.216:8000");
+        let u = urls_for_server("http://10.0.0.11:8000").unwrap();
+        assert_eq!(u.gateway_http, "http://10.0.0.11:8000");
+        assert_eq!(u.gateway_grpc, "http://10.0.0.11:8000");
+        assert_eq!(u.api, "http://10.0.0.11:8000");
     }
 
     #[test]
@@ -188,8 +188,8 @@ mod tests {
     #[test]
     fn hosts_and_ports_come_out_of_urls() {
         assert_eq!(
-            url_host("http://192.168.1.116:50060").as_deref(),
-            Some("192.168.1.116")
+            url_host("http://10.0.0.10:50060").as_deref(),
+            Some("10.0.0.10")
         );
         assert_eq!(
             url_host("https://cloud.cyxwiz.ai").as_deref(),

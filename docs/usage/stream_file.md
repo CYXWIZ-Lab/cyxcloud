@@ -1,7 +1,7 @@
 # Streaming a file to a training node (DataService.StreamData)
 
 `DataService.StreamData` (gRPC, package `cyxcloud.data`) sends one stored file
-to a CyxWiz server node, in order, in chunks. Since TOFIX164 it is truthful:
+to a CyxWiz server node, in order, in chunks. It is truthful:
 
 - **A token is required.** `StreamDataRequest.access_token` holds a dataset
   access token from `DataStreamService.CreateAccessToken`. The gateway checks it
@@ -21,4 +21,4 @@ to a CyxWiz server node, in order, in chunks. Since TOFIX164 it is truthful:
   `batch_size` (KB) only sets how many bytes travel per message.
 
 The node side of this is cyxwiz-server-node's `cloud://` dataset source
-(Engine repo, TOFIX164 slice 3).
+(Engine repo).

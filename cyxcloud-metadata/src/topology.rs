@@ -560,23 +560,23 @@ mod tests {
         counts
     }
 
-    /// 2026-10-22: the dev PC's node (50 GB) and the HP's node (700 GB), no
-    /// topology on either. All 14 shards of every chunk landed on the first
-    /// node; the HP held nothing, so the 4 parity shards protected nothing.
+    /// 2026-10-22: a 50 GB node and a 700 GB node, no topology on either.
+    /// All 14 shards of every chunk landed on the first node; the second
+    /// held nothing, so the 4 parity shards protected nothing.
     #[test]
     fn two_plain_nodes_share_the_shards_of_a_chunk() {
         let engine = PlacementEngine::new(PlacementConfig::default());
         let nodes = vec![
-            make_plain_node("pc", 50, 0.0),
-            make_plain_node("hp", 700, 0.0),
+            make_plain_node("small", 50, 0.0),
+            make_plain_node("big", 700, 0.0),
         ];
 
         let decisions = engine.select_nodes(&nodes, 14, 1, None);
 
         assert_eq!(decisions.len(), 14);
         let counts = shards_per_node(&decisions);
-        assert_eq!(counts.get("pc").copied().unwrap_or(0), 7);
-        assert_eq!(counts.get("hp").copied().unwrap_or(0), 7);
+        assert_eq!(counts.get("small").copied().unwrap_or(0), 7);
+        assert_eq!(counts.get("big").copied().unwrap_or(0), 7);
         // and they alternate, so a partial upload is spread too
         assert_ne!(decisions[0].nodes[0].id, decisions[1].nodes[0].id);
     }

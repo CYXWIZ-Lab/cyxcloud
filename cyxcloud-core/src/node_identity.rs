@@ -243,7 +243,7 @@ pub fn decode_hex(text: &str) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
-    const ADDR: &str = "192.168.1.180:50051";
+    const ADDR: &str = "10.0.0.20:50051";
 
     #[test]
     fn a_signed_registration_verifies() {

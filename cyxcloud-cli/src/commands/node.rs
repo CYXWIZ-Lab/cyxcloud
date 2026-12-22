@@ -913,67 +913,61 @@ mod tests {
     use super::*;
     use cyxcloud_core::node_status::{MachineFacts, ServerFacts, StorageFacts};
 
-    fn hp_setup() -> NodeSetup {
+    fn lan_setup() -> NodeSetup {
         NodeSetup {
-            name: "hp-linux".into(),
-            data_dir: PathBuf::from("/home/mrcj/cyxwiz/node-data"),
+            name: "node-a".into(),
+            data_dir: PathBuf::from("/home/user/cyxwiz/node-data"),
             offer_gb: 700,
             grpc_port: 50051,
-            public_address: "192.168.1.180".into(),
+            public_address: "10.0.0.20".into(),
             status_port: 9090,
-            gateway_grpc: "http://192.168.1.116:50060".into(),
-            api_url: "http://192.168.1.116:3002".into(),
+            gateway_grpc: "http://10.0.0.10:50060".into(),
+            api_url: "http://10.0.0.10:3002".into(),
             ca_cert: None,
         }
     }
 
     #[test]
     fn the_servers_ca_goes_to_the_nodes_network_settings() {
-        assert!(!node_config_toml(&hp_setup()).contains("tls_ca_cert"));
-        let mut s = hp_setup();
-        s.gateway_grpc = "https://192.168.1.180".into();
-        s.ca_cert = Some(PathBuf::from(r"C:\Users\me\cyxwiz-hp-ca.crt"));
+        assert!(!node_config_toml(&lan_setup()).contains("tls_ca_cert"));
+        let mut s = lan_setup();
+        s.gateway_grpc = "https://10.0.0.10".into();
+        s.ca_cert = Some(PathBuf::from(r"C:\Users\user\cloud-ca.crt"));
         let v: toml::Value = toml::from_str(&node_config_toml(&s)).unwrap();
         assert_eq!(
             v["network"]["tls_ca_cert"].as_str(),
-            Some("C:/Users/me/cyxwiz-hp-ca.crt")
+            Some("C:/Users/user/cloud-ca.crt")
         );
-        assert_eq!(
-            v["central"]["address"].as_str(),
-            Some("https://192.168.1.180")
-        );
+        assert_eq!(v["central"]["address"].as_str(), Some("https://10.0.0.10"));
     }
 
     #[test]
     fn the_written_config_is_valid_and_has_no_node_id() {
-        let text = node_config_toml(&hp_setup());
+        let text = node_config_toml(&lan_setup());
         let v: toml::Value = toml::from_str(&text).unwrap();
 
         assert!(v["node"].get("id").is_none(), "the key decides the id");
-        assert_eq!(v["node"]["name"].as_str(), Some("hp-linux"));
+        assert_eq!(v["node"]["name"].as_str(), Some("node-a"));
         assert_eq!(v["storage"]["max_capacity_gb"].as_integer(), Some(700));
         assert_eq!(
             v["storage"]["data_dir"].as_str(),
-            Some("/home/mrcj/cyxwiz/node-data")
+            Some("/home/user/cyxwiz/node-data")
         );
-        assert_eq!(
-            v["network"]["public_address"].as_str(),
-            Some("192.168.1.180")
-        );
+        assert_eq!(v["network"]["public_address"].as_str(), Some("10.0.0.20"));
         assert_eq!(
             v["central"]["address"].as_str(),
-            Some("http://192.168.1.116:50060")
+            Some("http://10.0.0.10:50060")
         );
         assert_eq!(
             v["cyxwiz_api"]["base_url"].as_str(),
-            Some("http://192.168.1.116:3002")
+            Some("http://10.0.0.10:3002")
         );
         assert_eq!(status_port_of(&text), 9090);
     }
 
     #[test]
     fn windows_paths_and_quotes_survive_the_config() {
-        let mut s = hp_setup();
+        let mut s = lan_setup();
         s.data_dir = PathBuf::from(r"D:\cyxcloud data");
         s.name = r#"my "pc""#.into();
         let v: toml::Value = toml::from_str(&node_config_toml(&s)).unwrap();
@@ -985,19 +979,19 @@ mod tests {
         NodeStatusReport {
             version: "0.1.0".into(),
             node_id: "4856c6439493904b62111f6cc3af3c46".into(),
-            name: "hp-linux".into(),
-            listen_addr: "192.168.1.180:50051".into(),
+            name: "node-a".into(),
+            listen_addr: "10.0.0.20:50051".into(),
             started_unix: now - (3 * 86_400 + 2 * 3600),
             machine: MachineFacts {
-                hostname: "cyxwiz".into(),
-                os: "Arch Linux 6.17".into(),
-                cpu_model: "Intel(R) Core(TM) i7-2620M CPU @ 2.70GHz".into(),
+                hostname: "node-a".into(),
+                os: "Linux 6.17".into(),
+                cpu_model: "Example CPU @ 2.70GHz".into(),
                 cpu_cores: 2,
                 cpu_threads: 4,
                 ram_bytes: 7_846 * 1024 * 1024,
             },
             storage: StorageFacts {
-                data_dir: "/home/mrcj/cyxwiz/node-data".into(),
+                data_dir: "/home/user/cyxwiz/node-data".into(),
                 offered_bytes: 700 << 30,
                 used_bytes: 6_815_744,
                 chunks: 42,
@@ -1005,7 +999,7 @@ mod tests {
                 disk_total_bytes: 915 << 30,
             },
             server: ServerFacts {
-                address: "http://192.168.1.116:50060".into(),
+                address: "http://10.0.0.10:50060".into(),
                 registered: true,
                 last_heartbeat_unix: now - 12,
                 last_error: String::new(),
@@ -1019,8 +1013,8 @@ mod tests {
         let lines = status_lines(&report(now), now);
         let text: Vec<String> = lines.iter().map(|(l, v)| format!("{} {}", l, v)).collect();
 
-        assert_eq!(text[0].trim(), "hp-linux · 4856c643 · ONLINE for 3 d 02 h");
-        assert!(text.iter().any(|l| l.contains("i7-2620M")
+        assert_eq!(text[0].trim(), "node-a · 4856c643 · ONLINE for 3 d 02 h");
+        assert!(text.iter().any(|l| l.contains("Example CPU")
             && l.contains("2 cores, 4 threads")
             && l.contains("7.7 GB RAM")));
         assert!(text
@@ -1100,7 +1094,7 @@ mod tests {
 
     #[test]
     fn another_accounts_leftover_is_replaced() {
-        // 2026-10-22: this PC still held test@example.com's file from an old test
+        // 2026-10-22: a test machine still held test@example.com's file from an old test
         let existing = serde_json::json!({
             "email": "test@example.com", "machine_id": "machine-5582a38d", "api_key": "old", "node_id": "persistent-node-12345"
         });

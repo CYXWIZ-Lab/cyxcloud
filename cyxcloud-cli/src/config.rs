@@ -291,7 +291,7 @@ mod tests {
     #[test]
     fn a_public_server_must_be_https() {
         let mut cfg = CyxCloudConfig::default();
-        assert!(cfg.set_server("http://192.168.1.180:8000").is_ok());
+        assert!(cfg.set_server("http://192.168.0.10:8000").is_ok());
         assert!(cfg.set_server("https://cloud.cyxwiz.ai").is_ok());
         let err = cfg.set_server("http://cloud.cyxwiz.ai:8000").unwrap_err();
         assert!(err.contains("https://"), "{err}");
@@ -302,27 +302,27 @@ mod tests {
     fn the_ca_belongs_to_its_server() {
         let dir = tempfile::tempdir().unwrap();
         let ca = dir.path().join("ca.crt");
-        let cert = rcgen::generate_simple_self_signed(vec!["cyxwiz-hp".into()]).unwrap();
+        let cert = rcgen::generate_simple_self_signed(vec!["cloud-server".into()]).unwrap();
         std::fs::write(&ca, cert.cert.pem()).unwrap();
 
         let mut cfg = CyxCloudConfig::default();
-        cfg.set_server("https://192.168.1.180").unwrap();
+        cfg.set_server("https://192.168.0.10").unwrap();
         cfg.set_ca_cert(&ca).unwrap();
         assert!(cfg.server.ca_cert.as_ref().unwrap().is_absolute());
 
-        cfg.set_server("https://192.168.1.180/").unwrap();
+        cfg.set_server("https://192.168.0.10/").unwrap();
         assert!(cfg.server.ca_cert.is_some(), "the same server keeps its CA");
-        cfg.set_server("https://192.168.1.180:443").unwrap();
+        cfg.set_server("https://192.168.0.10:443").unwrap();
         assert!(
             cfg.server.ca_cert.is_some(),
             "its default port is the same server"
         );
-        cfg.set_server("https://192.168.1.180:8443").unwrap();
+        cfg.set_server("https://192.168.0.10:8443").unwrap();
         assert!(
             cfg.server.ca_cert.is_none(),
             "another port is another server"
         );
-        cfg.set_server("https://192.168.1.180").unwrap();
+        cfg.set_server("https://192.168.0.10").unwrap();
         cfg.set_ca_cert(&ca).unwrap();
         cfg.set_server("https://cloud.cyxwiz.ai").unwrap();
         assert!(

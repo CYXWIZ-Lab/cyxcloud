@@ -21,7 +21,7 @@ use tracing::{debug, error, info, warn};
 const SIGN_IN_AGAIN: &str = "Registering this machine needs a current sign-in: run `cyxcloud login`, then `cyxcloud node sign-in`, then restart the node";
 
 /// How often a daemon retries a login that never reached the API before giving
-/// up (2026-10-22: the HP's first login hit the 10 s client timeout against a
+/// up (2026-10-22: a node's first login hit the 10 s client timeout against a
 /// debug-build API whose Argon2 check takes 4 s cold, and the node exited).
 const NON_INTERACTIVE_LOGIN_ATTEMPTS: u32 = 6;
 const NON_INTERACTIVE_LOGIN_RETRY: Duration = Duration::from_secs(5);

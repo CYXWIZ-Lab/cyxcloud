@@ -139,7 +139,7 @@ mod tests {
     fn test_path_traversal_event() {
         let event = AuditEvent::PathTraversalBlocked {
             key: "../etc/passwd".to_string(),
-            ip: Some("192.168.1.1".to_string()),
+            ip: Some("192.0.2.1".to_string()),
         };
 
         let json = serde_json::to_string(&event).unwrap();

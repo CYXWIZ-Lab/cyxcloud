@@ -1,8 +1,9 @@
 # TLS between machines: the operator runbook
 
 How traffic between CyxWiz machines is encrypted, and what to do in
-production, step by step, by following this page alone. TOFIX192 builds it
-in stages; each section says whether it is in place or still to come.
+production, step by step, by following this page alone. It is built in
+stages; each section says whether it is in place or still to come (T2, T3
+and T4 name the stages still to come).
 
 ## The model
 
@@ -10,7 +11,7 @@ in stages; each section says whether it is in place or still to come.
 | --- | --- | --- |
 | Clients to the server side (Engine, `cyxcloud` CLI, storage and server nodes, browsers) | the server proves its name | the front door holds a certificate for the server's name, checked by the client against the system roots, or against the CyxWiz test CA file it is given (LAN / test setups) |
 | Inside the server machine (front door to central, gateway, API; the website to the door) | nobody (one host, private Docker network) | plain; the services are not published. Encryption inside the network (mTLS) is a later step |
-| To a storage or server node (gateway, rebalancer, central, the Engine) | the node proves it holds its key | *(to come, TOFIX192 T2/T3)* each node has a self-signed certificate whose fingerprint is bound to its node key at registration and pinned by whoever dials it |
+| To a storage or server node (gateway, rebalancer, central, the Engine) | the node proves it holds its key | *(to come, T2/T3)* each node has a self-signed certificate whose fingerprint is bound to its node key at registration and pinned by whoever dials it |
 
 Plain text is meant only for this machine or a private LAN. Clients refuse
 `http://` to a public address (below, "The client settings").
@@ -19,7 +20,7 @@ Plain text is meant only for this machine or a private LAN. Clients refuse
 
 | Hop | TLS |
 | --- | --- |
-| Clients to the front door | **in place**: the front door serves TLS when given a certificate (below); the HP test server runs TLS on 443 since 2026-11-07 |
+| Clients to the front door | **in place**: the front door serves TLS when given a certificate (below); a LAN test server has run TLS on 443 since 2026-11-07 |
 | Front door to the services | plain on the private network, by design |
 | Clients trusting a private CA | **available** in the CLI, storage node, Engine and server node (below) |
 | Gateway / rebalancer to storage nodes | plain *(to come, T2)* |
@@ -110,8 +111,8 @@ Which certificate depends on whether the server has a public domain name.
   Cloudflare origin certificate. Clients then need nothing: the system
   roots trust it. Renewal is the ACME client's job (every 60-90 days); after
   each renewal restart the door (see "Renewing").
-- **Without a domain** (a LAN or test server, like the HP at
-  192.168.1.180): a private **CyxWiz test CA**, made on the server, signs the
+- **Without a domain** (a LAN or test server, for example at
+  192.168.0.10): a private **CyxWiz test CA**, made on the server, signs the
   door's certificate, and each client is given the CA's `ca.crt`. The rest
   of this section is that setup.
 
@@ -136,7 +137,7 @@ On the server, in the deploy folder (cyxwiz_web `deploy/server`):
 ### The door's certificate (and renewing it)
 
 ```
-./new-certs.sh server cyxwiz-hp 192.168.1.180
+./new-certs.sh server cloud-server 192.168.0.10
 ```
 
 - Pass every name and address clients use to reach the server: host names
@@ -169,7 +170,7 @@ openssl x509 -in ca.crt -noout -fingerprint -sha256
 
 Tools and browsers can also use it:
 
-- `curl --cacert ca.crt https://192.168.1.180/health`. On Windows, curl
+- `curl --cacert ca.crt https://192.168.0.10/health`. On Windows, curl
   uses the system TLS (Schannel), which wants revocation information that
   a private CA does not publish: add `--ssl-no-revoke`, or the request fails
   with `CERT_TRUST_REVOCATION_STATUS_UNKNOWN`.

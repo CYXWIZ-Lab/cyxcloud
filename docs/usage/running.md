@@ -35,8 +35,8 @@ cargo test -p cyxcloud-gateway
 **Older CPUs (no AVX2).** On Linux and macOS x86-64, `reed-solomon-erasure`
 (erasure coding, in cyxcloud-core) compiles its SIMD code with
 `-march=haswell`, so a binary built on a recent machine dies with "illegal
-instruction" (SIGILL, exit 132) on a CPU without AVX2, such as the HP's
-i7-2620M: the gateway on its first upload. Build for any x86-64 since ~2009
+instruction" (SIGILL, exit 132) on a CPU without AVX2, such as a 2011
+Sandy Bridge laptop: the gateway on its first upload. Build for any x86-64 since ~2009
 with:
 
 ```sh

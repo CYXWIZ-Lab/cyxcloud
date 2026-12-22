@@ -7,7 +7,8 @@ services:
   # ===========================================
   cyxwiz-api:
     build:
-      context: D:/Dev/cyxwiz_web/apps/api
+      # The CyxWiz API source folder (its own repository); set it in .env.
+      context: ${CYXWIZ_API_CONTEXT:-../cyxwiz-api}
       dockerfile: Dockerfile
     container_name: cyxcloud-cyxwiz-api
     ports:

@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct MachineFacts {
     pub hostname: String,
-    /// e.g. "Arch Linux 6.17" or "Windows 11 (26200)"
+    /// e.g. "Ubuntu 24.04" or "Windows 11 (26200)"
     pub os: String,
-    /// e.g. "Intel(R) Core(TM) i7-2620M CPU @ 2.70GHz"
+    /// e.g. "AMD EPYC 7763 64-Core Processor"
     pub cpu_model: String,
     pub cpu_cores: u32,
     pub cpu_threads: u32,
@@ -67,19 +67,19 @@ mod tests {
         let report = NodeStatusReport {
             version: "0.1.0".into(),
             node_id: "4856c6439493904b62111f6cc3af3c46".into(),
-            name: "hp-linux".into(),
-            listen_addr: "192.168.1.180:50051".into(),
+            name: "node-a".into(),
+            listen_addr: "10.0.0.20:50051".into(),
             started_unix: 1_800_000_000,
             machine: MachineFacts {
-                hostname: "cyxwiz".into(),
-                os: "Arch Linux 6.17".into(),
-                cpu_model: "Intel(R) Core(TM) i7-2620M CPU @ 2.70GHz".into(),
+                hostname: "node-a".into(),
+                os: "Linux 6.17".into(),
+                cpu_model: "Example CPU @ 2.70GHz".into(),
                 cpu_cores: 2,
                 cpu_threads: 4,
                 ram_bytes: 7_846 * 1024 * 1024,
             },
             storage: StorageFacts {
-                data_dir: "/home/mrcj/cyxwiz/node-data".into(),
+                data_dir: "/home/user/cyxwiz/node-data".into(),
                 offered_bytes: 700 << 30,
                 used_bytes: 6_500_000,
                 chunks: 42,
@@ -87,7 +87,7 @@ mod tests {
                 disk_total_bytes: 915 << 30,
             },
             server: ServerFacts {
-                address: "http://192.168.1.116:50060".into(),
+                address: "http://10.0.0.10:50060".into(),
                 registered: true,
                 last_heartbeat_unix: 1_800_000_030,
                 last_error: String::new(),

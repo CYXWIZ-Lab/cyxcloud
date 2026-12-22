@@ -1821,7 +1821,7 @@ GATEWAY_PORT=8081 cargo run -p cyxcloud-gateway
 netstat -an | grep 4001
 
 # Ensure bootstrap peers are configured
-BOOTSTRAP_PEERS="/ip4/192.168.1.10/tcp/4001" cargo run -p cyxcloud-node
+BOOTSTRAP_PEERS="/ip4/192.0.2.10/tcp/4001" cargo run -p cyxcloud-node
 ```
 
 ### Upload Fails

@@ -1,7 +1,7 @@
 # Datasets from the CyxWiz Engine (DataStreamService)
 
 How a CyxWiz account puts files into CyxCloud and makes them datasets a
-training node can stream (TOFIX164 slice 1).
+training node can stream.
 
 ## Who the caller is
 

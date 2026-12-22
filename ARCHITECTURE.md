@@ -885,8 +885,8 @@ Content-Type: application/json
   "peer_id": "12D3KooWxxxxxx",
   "type": "community",
   "status": "online",
-  "grpc_address": "192.168.1.10:50051",
-  "libp2p_address": "/ip4/192.168.1.10/tcp/4001",
+  "grpc_address": "192.0.2.10:50051",
+  "libp2p_address": "/ip4/192.0.2.10/tcp/4001",
   "capacity": {
     "total_bytes": 107374182400,
     "used_bytes": 53687091200,
@@ -1564,8 +1564,8 @@ grpc_host = "0.0.0.0"
 grpc_port = 50051
 libp2p_port = 4001
 bootstrap_peers = [
-    "/ip4/192.168.1.10/tcp/4001/p2p/12D3KooW...",
-    "/ip4/192.168.1.11/tcp/4001/p2p/12D3KooW...",
+    "/ip4/192.0.2.10/tcp/4001/p2p/12D3KooW...",
+    "/ip4/192.0.2.11/tcp/4001/p2p/12D3KooW...",
 ]
 
 [gateway]
