@@ -17,9 +17,6 @@ region = "us-west"
 # Zone within region (e.g., availability zone)
 zone = "az-1"
 
-# Solana wallet address for receiving storage payments
-# wallet_address = "GwLqe8XZ8R4kpXvGJJ9kVpWfVb8KiL4RMxKqKn3D6W3j"
-
 # ============================================================
 # Storage Settings
 # ============================================================

@@ -1,48 +1,31 @@
 //! Authentication REST API endpoints
 //!
 //! Provides endpoints for:
-//! - Wallet-based authentication
 //! - API key management
-//! - Token refresh
+//! - Logout (token revocation)
+//! - The signed-in user's info
+//!
+//! Users sign in at the CyxWiz API; the gateway accepts that sign-in token.
 
 #![allow(unused_imports)]
 
 use crate::auth::{
-    AuthError, AuthResponse, AuthService, AuthUser, ChallengeResponse, Claims, CreateApiKeyRequest,
-    TokenType, WalletLoginRequest, API_KEY_MAX_DAYS, API_KEY_PERMISSIONS,
+    AuthService, AuthUser, Claims, CreateApiKeyRequest, TokenType, API_KEY_MAX_DAYS,
+    API_KEY_PERMISSIONS,
 };
 use crate::rate_limit::{self, RateLimit};
 use crate::AppState;
 use axum::{
-    body::Bytes,
     extract::{ConnectInfo, Json, State},
     http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, post},
     Router,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing::{debug, error, info, warn};
-
-const RATE_LIMIT_CHALLENGE: RateLimit = RateLimit {
-    key: "auth:challenge",
-    max_requests: 10,
-    window_secs: 60,
-};
-
-const RATE_LIMIT_LOGIN: RateLimit = RateLimit {
-    key: "auth:login",
-    max_requests: 10,
-    window_secs: 60,
-};
-
-const RATE_LIMIT_REFRESH: RateLimit = RateLimit {
-    key: "auth:refresh",
-    max_requests: 20,
-    window_secs: 60,
-};
 
 const RATE_LIMIT_API_KEY: RateLimit = RateLimit {
     key: "auth:api_key",
@@ -95,191 +78,12 @@ impl ApiError {
 /// Create authentication routes
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
-        // Challenge for wallet auth
-        .route("/challenge", get(get_challenge))
-        // Wallet login
-        .route("/wallet", post(wallet_login))
-        // Refresh token
-        .route("/refresh", post(refresh_token))
         // API keys
         .route("/api-keys", post(create_api_key))
         // Logout (revoke token)
         .route("/logout", post(logout))
         // Get current user info
         .route("/me", get(get_me))
-}
-
-/// Get a challenge message for wallet authentication
-async fn get_challenge(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    peer: Option<ConnectInfo<SocketAddr>>,
-) -> Result<Json<ChallengeResponse>, (StatusCode, Json<ApiError>)> {
-    let client_ip = extract_client_ip(&headers, peer);
-    check_rate_limit(&state, &RATE_LIMIT_CHALLENGE, &client_ip).await?;
-
-    let auth = state.auth_service();
-    let (nonce, message) = auth.generate_challenge();
-
-    // Challenge valid for 5 minutes
-    let expires_at = chrono::Utc::now().timestamp() + 300;
-
-    Ok(Json(ChallengeResponse {
-        nonce,
-        message,
-        expires_at,
-    }))
-}
-
-/// Login with wallet signature
-async fn wallet_login(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    peer: Option<ConnectInfo<SocketAddr>>,
-    Json(req): Json<WalletLoginRequest>,
-) -> Result<Json<AuthResponse>, (StatusCode, Json<ApiError>)> {
-    let client_ip = extract_client_ip(&headers, peer);
-    check_rate_limit(&state, &RATE_LIMIT_LOGIN, &client_ip).await?;
-
-    let auth = state.auth_service();
-
-    info!(wallet = %req.wallet_address, "Wallet login attempt");
-
-    // Verify the signature
-    match auth.verify_wallet_signature(&req.wallet_address, req.message.as_bytes(), &req.signature)
-    {
-        Ok(true) => {
-            debug!(wallet = %req.wallet_address, "Signature verified");
-        }
-        Ok(false) | Err(_) => {
-            warn!(wallet = %req.wallet_address, "Invalid signature");
-            return Err((
-                StatusCode::UNAUTHORIZED,
-                Json(ApiError::new("Invalid signature", "INVALID_SIGNATURE")),
-            ));
-        }
-    }
-
-    // Get or create user in database
-    let user_id = if let Some(meta) = state.metadata_service() {
-        match meta.get_or_create_user(&req.wallet_address).await {
-            Ok(user) => user.id.to_string(),
-            Err(e) => {
-                error!(error = %e, "Failed to get/create user");
-                return Err((
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(ApiError::new("Database error", "DB_ERROR")),
-                ));
-            }
-        }
-    } else {
-        // In-memory mode: use wallet address as user ID
-        req.wallet_address.clone()
-    };
-
-    // Generate tokens
-    let default_permissions = vec![
-        "storage:read".to_string(),
-        "storage:write".to_string(),
-        "dataset:read".to_string(),
-    ];
-
-    let access_token = auth
-        .generate_token(
-            &user_id,
-            TokenType::Access,
-            Some(req.wallet_address.clone()),
-            default_permissions.clone(),
-        )
-        .map_err(|e| {
-            error!(error = %e, "Failed to generate access token");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(ApiError::new("Token generation failed", "TOKEN_ERROR")),
-            )
-        })?;
-
-    let refresh_token = auth
-        .generate_token(
-            &user_id,
-            TokenType::Refresh,
-            Some(req.wallet_address.clone()),
-            default_permissions,
-        )
-        .map_err(|e| {
-            error!(error = %e, "Failed to generate refresh token");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(ApiError::new("Token generation failed", "TOKEN_ERROR")),
-            )
-        })?;
-
-    info!(user_id = %user_id, wallet = %req.wallet_address, "Wallet login successful");
-
-    Ok(Json(AuthResponse {
-        access_token,
-        refresh_token: Some(refresh_token),
-        token_type: "Bearer".to_string(),
-        expires_in: TokenType::Access.lifetime_secs(),
-        user_id,
-    }))
-}
-
-/// Request body for token refresh
-#[derive(Debug, Deserialize)]
-pub struct RefreshTokenRequest {
-    pub refresh_token: String,
-}
-
-/// Refresh access token using refresh token
-async fn refresh_token(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    peer: Option<ConnectInfo<SocketAddr>>,
-    Json(req): Json<RefreshTokenRequest>,
-) -> Result<Json<AuthResponse>, (StatusCode, Json<ApiError>)> {
-    let client_ip = extract_client_ip(&headers, peer);
-    check_rate_limit(&state, &RATE_LIMIT_REFRESH, &client_ip).await?;
-
-    let auth = state.auth_service();
-
-    // Validate refresh token
-    let claims = auth
-        .validate_refresh_token(&req.refresh_token)
-        .await
-        .map_err(|e| {
-            warn!(error = %e, "Invalid refresh token");
-            (
-                StatusCode::UNAUTHORIZED,
-                Json(ApiError::new("Invalid refresh token", "INVALID_TOKEN")),
-            )
-        })?;
-
-    // Generate new access token
-    let access_token = auth
-        .generate_token(
-            &claims.sub,
-            TokenType::Access,
-            claims.wallet.clone(),
-            claims.permissions.clone(),
-        )
-        .map_err(|e| {
-            error!(error = %e, "Failed to generate access token");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(ApiError::new("Token generation failed", "TOKEN_ERROR")),
-            )
-        })?;
-
-    debug!(user_id = %claims.sub, "Token refreshed");
-
-    Ok(Json(AuthResponse {
-        access_token,
-        refresh_token: None, // Don't issue new refresh token
-        token_type: "Bearer".to_string(),
-        expires_in: TokenType::Access.lifetime_secs(),
-        user_id: claims.sub,
-    }))
 }
 
 /// Allowed permissions for API keys
@@ -371,7 +175,6 @@ async fn create_api_key(
         .generate_token_for(
             &claims.sub,
             TokenType::ApiKey,
-            claims.wallet,
             permissions,
             expires_days * 24 * 3600,
         )
@@ -400,21 +203,10 @@ pub struct ApiKeyResponse {
     pub expires_in_days: i64,
 }
 
-/// Optional logout body: the refresh token to revoke with the access token
-#[derive(Debug, Default, Deserialize)]
-pub struct LogoutRequest {
-    pub refresh_token: Option<String>,
-}
-
-/// Logout: revoke the access token in `Authorization` and, when the body
-/// names it (`{"refresh_token": ...}`), the session's refresh token. The
-/// access token is revoked first, whatever the body holds. A body that is
-/// not that JSON answers 400; a refresh token that is already expired or
-/// revoked is done already; one of another user answers 403.
+/// Logout: revoke the access token in `Authorization`.
 async fn logout(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    body: Bytes,
 ) -> Result<StatusCode, (StatusCode, Json<ApiError>)> {
     let auth = state.auth_service();
 
@@ -427,45 +219,7 @@ async fn logout(
         auth.revoke_token(&claims.jti, claims.exp).await;
     }
     info!(user_id = %claims.sub, "User logged out");
-
-    if body.iter().all(|b| b.is_ascii_whitespace()) {
-        return Ok(StatusCode::NO_CONTENT);
-    }
-    let req: LogoutRequest = serde_json::from_slice(&body).map_err(|_| {
-        (
-            StatusCode::BAD_REQUEST,
-            Json(ApiError::new(
-                "The body must be {\"refresh_token\": \"...\"}; the access token is revoked",
-                "INVALID_BODY",
-            )),
-        )
-    })?;
-    let Some(token) = req.refresh_token else {
-        return Ok(StatusCode::NO_CONTENT);
-    };
-    match auth.validate_refresh_token(&token).await {
-        Ok(refresh) if refresh.sub == claims.sub => {
-            auth.revoke_token(&refresh.jti, refresh.exp).await;
-            Ok(StatusCode::NO_CONTENT)
-        }
-        Ok(_) => Err((
-            StatusCode::FORBIDDEN,
-            Json(ApiError::new(
-                "The refresh token belongs to another user",
-                "TOKEN_MISMATCH",
-            )),
-        )),
-        // Expired or already revoked: it can no longer be used anyway.
-        Err(AuthError::TokenExpired) => Ok(StatusCode::NO_CONTENT),
-        Err(AuthError::Revoked) => Ok(StatusCode::NO_CONTENT),
-        Err(e) => {
-            warn!(error = %e, "Logout with an invalid refresh token");
-            Err((
-                StatusCode::UNAUTHORIZED,
-                Json(ApiError::new("Invalid refresh token", "INVALID_TOKEN")),
-            ))
-        }
-    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Get current user info
@@ -481,7 +235,6 @@ async fn get_me(
     Ok(Json(UserInfoResponse {
         user_id: claims.sub,
         user_type: claims.user_type,
-        wallet: claims.wallet,
         permissions: claims.permissions,
     }))
 }
@@ -491,7 +244,6 @@ async fn get_me(
 pub struct UserInfoResponse {
     pub user_id: String,
     pub user_type: String,
-    pub wallet: Option<String>,
     pub permissions: Vec<String>,
 }
 

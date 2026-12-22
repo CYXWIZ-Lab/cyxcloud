@@ -312,11 +312,6 @@ async fn main() -> anyhow::Result<()> {
             .with_health_state(health_state.clone()),
     );
 
-    // Set wallet address for Gateway registration (from CyxWiz login)
-    if let Some(wallet) = machine_service.get_credentials_wallet().await {
-        heartbeat_service.set_credentials_wallet(wallet).await;
-    }
-
     // Start Gateway heartbeat service
     if config.central.register {
         let heartbeat_clone = heartbeat_service.clone();
@@ -375,9 +370,6 @@ async fn main() -> anyhow::Result<()> {
     }
     if let Some(ref region) = config.node.region {
         info!("  Region:      {}", region);
-    }
-    if let Some(ref wallet) = config.node.wallet_address {
-        info!("  Wallet:      {}...", &wallet[..wallet.len().min(16)]);
     }
     if config.cyxwiz_api.register {
         info!("  CyxWiz API:  {}", config.cyxwiz_api.base_url);

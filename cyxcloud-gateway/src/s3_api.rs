@@ -768,7 +768,7 @@ mod tests {
         fn token(state: &AppState, user: &str) -> String {
             state
                 .auth_service()
-                .generate_token(user, TokenType::Access, None, vec![])
+                .generate_token(user, TokenType::Access, vec![])
                 .expect("token")
         }
 

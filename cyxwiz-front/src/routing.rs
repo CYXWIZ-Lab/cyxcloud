@@ -48,7 +48,7 @@ mod tests {
             "gateway http://127.0.0.1:8180"
         );
         assert_eq!(
-            name("/api/v1/auth/challenge", false).unwrap(),
+            name("/api/v1/auth/me", false).unwrap(),
             "gateway http://127.0.0.1:8180"
         );
         assert_eq!(

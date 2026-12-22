@@ -70,7 +70,6 @@ metrics-exporter-prometheus = { workspace = true }
 # Authentication
 jsonwebtoken = { workspace = true }
 ed25519-dalek = { workspace = true }
-bs58 = { workspace = true }
 
 # Redis (for persistent token revocation)
 redis = { workspace = true }

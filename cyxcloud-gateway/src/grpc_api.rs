@@ -68,7 +68,6 @@ impl NodeServiceImpl {
         NodeInfo {
             node_id: node.id.to_string(),
             public_key: node.public_key.clone().unwrap_or_default(),
-            wallet_address: node.wallet_address.clone().unwrap_or_default(),
             listen_addrs: vec![node.grpc_address.clone()],
             location: Some(NodeLocation {
                 datacenter: node.datacenter.clone().unwrap_or_default(),
@@ -181,23 +180,9 @@ impl NodeService for NodeServiceImpl {
                 Some(location.region)
             },
             version: None,
-            wallet_address: if info.wallet_address.is_empty() {
-                None
-            } else {
-                Some(info.wallet_address.clone())
-            },
             public_key: Some(verified.public_key_hex.clone()),
             access_secret: verified.access_secret.clone(),
         };
-
-        // Log wallet if provided
-        if !info.wallet_address.is_empty() {
-            info!(
-                node_id = %node_id,
-                wallet = %info.wallet_address,
-                "Node registering with wallet address"
-            );
-        }
 
         match metadata.register_node(create_node).await {
             Ok(node) => {
@@ -221,7 +206,6 @@ impl NodeService for NodeServiceImpl {
                     .generate_token(
                         &node.id.to_string(),
                         crate::auth::TokenType::Node,
-                        node.wallet_address.clone(),
                         vec![
                             crate::auth::permissions::NODE_REGISTER.to_string(),
                             crate::auth::permissions::STORAGE_READ.to_string(),
@@ -1011,7 +995,6 @@ mod tests {
             nbf: 1699900000,
             jti: "test-jwt-id".to_string(),
             user_type: "user".to_string(),
-            wallet: None,
             permissions: vec!["read".to_string(), "write".to_string()],
             typ: Some("access".to_string()),
             iss: None,

@@ -60,23 +60,12 @@ pub struct AuthUser {
     pub username: Option<String>,
 }
 
-/// CyxWallet info
-#[derive(Debug, Deserialize, Clone)]
-pub struct CyxWallet {
-    #[serde(rename = "publicKey")]
-    pub public_key: String,
-}
-
 /// User profile response (from the API's /api/users/me)
 #[derive(Debug, Deserialize)]
 pub struct UserProfile {
     pub email: String,
     pub username: Option<String>,
     pub name: Option<String>,
-    #[serde(rename = "cyxWallet")]
-    pub cyx_wallet: Option<CyxWallet>,
-    #[serde(rename = "externalWallet")]
-    pub external_wallet: Option<String>,
 }
 
 /// CyxWiz API client

@@ -1,7 +1,7 @@
 //! CyxWiz API Client
 //!
 //! HTTP client for communicating with the CyxWiz REST API server.
-//! Handles machine registration, heartbeats, and wallet queries.
+//! Handles sign-in, machine registration and heartbeats.
 
 use crate::config::CyxWizApiSettings;
 use reqwest::Client;
@@ -136,17 +136,6 @@ pub struct HeartbeatResponse {
     pub compute_units: Vec<ComputeUnitInfo>,
 }
 
-/// Wallet balance response
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AllBalancesResponse {
-    pub spot: f64,
-    pub earn: f64,
-    pub funding: f64,
-    pub futures: f64,
-    pub currency: String,
-}
-
 /// Error response from API
 #[derive(Debug, Deserialize)]
 pub struct ErrorResponse {
@@ -177,26 +166,6 @@ pub struct UserInfo {
     pub email: String,
     pub username: String,
     pub name: Option<String>,
-    pub cyx_wallet: Option<CyxWalletInfo>,
-    pub external_wallet: Option<String>,
-}
-
-impl UserInfo {
-    /// Get the user's wallet address for storage payments.
-    /// Priority: external_wallet (linked Solana wallet) > cyx_wallet.public_key (custodial)
-    pub fn wallet_address(&self) -> Option<String> {
-        self.external_wallet
-            .clone()
-            .or_else(|| self.cyx_wallet.as_ref().map(|w| w.public_key.clone()))
-    }
-}
-
-/// CyxWallet info
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CyxWalletInfo {
-    pub public_key: String,
-    pub created_at: Option<String>,
 }
 
 /// Saved credentials for persistence
@@ -211,9 +180,6 @@ pub struct SavedCredentials {
     /// Persistent node ID (survives restarts)
     #[serde(default)]
     pub node_id: Option<String>,
-    /// Wallet address from CyxWiz account (external_wallet or cyx_wallet.public_key)
-    #[serde(default)]
-    pub wallet_address: Option<String>,
 }
 
 // ============ API Client ============
@@ -312,7 +278,6 @@ impl CyxWizApiClient {
         email: &str,
         username: &str,
         node_id: Option<String>,
-        wallet_address: Option<String>,
     ) -> Option<SavedCredentials> {
         Some(SavedCredentials {
             user_id: self.user_id.clone()?,
@@ -322,7 +287,6 @@ impl CyxWizApiClient {
             machine_id: self.machine_id.clone(),
             api_key: self.api_key.clone(),
             node_id,
-            wallet_address,
         })
     }
 
@@ -459,28 +423,6 @@ impl CyxWizApiClient {
         } else if response.status().as_u16() == 401 {
             warn!(machine_id = %machine_id, "Heartbeat unauthorized - need to re-register");
             Err(ApiError::AuthFailed("Invalid API key".to_string()))
-        } else {
-            let error: ErrorResponse = response.json().await.unwrap_or(ErrorResponse {
-                error: "Unknown error".to_string(),
-            });
-            Err(ApiError::ApiError(error.error))
-        }
-    }
-
-    /// Get wallet balances (requires user auth token, not machine API key)
-    pub async fn get_balances(&self, auth_token: &str) -> Result<AllBalancesResponse, ApiError> {
-        let url = format!("{}/api/wallet/balances", self.base_url);
-
-        let response = self
-            .client
-            .get(&url)
-            .header("Authorization", format!("Bearer {}", auth_token))
-            .send()
-            .await?;
-
-        if response.status().is_success() {
-            let result: AllBalancesResponse = response.json().await?;
-            Ok(result)
         } else {
             let error: ErrorResponse = response.json().await.unwrap_or(ErrorResponse {
                 error: "Unknown error".to_string(),

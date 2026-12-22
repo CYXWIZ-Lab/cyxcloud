@@ -251,7 +251,6 @@ pub fn node_credentials_json(
         "machine_id": keep("machine_id"),
         "api_key": keep("api_key"),
         "node_id": node_id,
-        "wallet_address": keep("wallet_address"),
     })
 }
 
@@ -1090,7 +1089,7 @@ mod tests {
     #[test]
     fn the_same_account_keeps_its_machine_registration() {
         let existing = serde_json::json!({
-            "email": "e2e-user@local.test", "machine_id": "machine-579abb0b", "api_key": "k", "wallet_address": null
+            "email": "e2e-user@local.test", "machine_id": "machine-579abb0b", "api_key": "k"
         });
         let j = node_credentials_json(Some(&existing), &creds("E2E-user@local.test"), "abc");
         assert_eq!(j["machine_id"], "machine-579abb0b");

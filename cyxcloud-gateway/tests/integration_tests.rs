@@ -25,7 +25,6 @@ async fn test_auth_token_lifecycle() {
         .generate_token(
             "test-user-id",
             TokenType::Access,
-            None,
             vec!["read".into(), "write".into()],
         )
         .expect("Failed to generate token");
@@ -48,7 +47,7 @@ async fn test_auth_token_revocation() {
     let auth = AuthService::from_env();
 
     let token = auth
-        .generate_token("test-user", TokenType::Access, None, vec!["read".into()])
+        .generate_token("test-user", TokenType::Access, vec!["read".into()])
         .expect("Failed to generate token");
 
     let claims = auth.validate_token(&token).await.expect("Should be valid");
@@ -75,7 +74,7 @@ async fn test_auth_permissions() {
 
     // An API key may do what it was created with, nothing else.
     let key = auth
-        .generate_token("user-1", TokenType::ApiKey, None, vec!["storage:read".into()])
+        .generate_token("user-1", TokenType::ApiKey, vec!["storage:read".into()])
         .expect("Failed to generate token");
     let claims = auth.validate_token(&key).await.expect("Valid token");
     assert!(AuthService::allows(&claims, "storage:read"));
@@ -83,22 +82,10 @@ async fn test_auth_permissions() {
 
     // A user's access token acts for the account.
     let access = auth
-        .generate_token("user-1", TokenType::Access, None, vec![])
+        .generate_token("user-1", TokenType::Access, vec![])
         .expect("Failed to generate token");
     let claims = auth.validate_token(&access).await.expect("Valid token");
     assert!(AuthService::allows(&claims, "storage:delete"));
-}
-
-#[tokio::test]
-async fn test_auth_challenge_generation() {
-    let auth = AuthService::from_env();
-
-    let (challenge, nonce) = auth.generate_challenge();
-    assert!(!challenge.is_empty());
-    assert!(!nonce.is_empty());
-
-    let (_, nonce2) = auth.generate_challenge();
-    assert_ne!(nonce, nonce2);
 }
 
 #[tokio::test]
@@ -111,7 +98,6 @@ async fn test_auth_multiple_revocations() {
             .generate_token(
                 &format!("user-{}", i),
                 TokenType::Access,
-                None,
                 vec!["read".into()],
             )
             .expect("Failed to generate token");
@@ -142,13 +128,13 @@ async fn test_auth_different_token_types() {
     let auth = AuthService::from_env();
 
     let access = auth
-        .generate_token("user", TokenType::Access, None, vec![])
+        .generate_token("user", TokenType::Access, vec![])
         .expect("access token");
     let node = auth
-        .generate_token("node-1", TokenType::Node, None, vec!["compute".into()])
+        .generate_token("node-1", TokenType::Node, vec!["compute".into()])
         .expect("node token");
     let api_key = auth
-        .generate_token("user", TokenType::ApiKey, None, vec!["read".into()])
+        .generate_token("user", TokenType::ApiKey, vec!["read".into()])
         .expect("api key token");
 
     // All should validate
@@ -446,7 +432,7 @@ async fn test_auth_from_state() {
     let auth = state.auth_service_arc();
 
     let token = auth
-        .generate_token("state-user", TokenType::Access, None, vec!["read".into()])
+        .generate_token("state-user", TokenType::Access, vec!["read".into()])
         .expect("Should generate token");
 
     let claims = auth.validate_token(&token).await.expect("Should validate");

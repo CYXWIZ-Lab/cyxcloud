@@ -99,7 +99,8 @@ message DrainNodeResponse {
 message NodeInfo {
     string node_id = 1;
     string public_key = 2;      // For authentication
-    string wallet_address = 3;  // For payments
+    reserved 3;                 // was wallet_address
+    reserved "wallet_address";
     repeated string listen_addrs = 4;
     NodeLocation location = 5;
     NodeCapacity capacity = 6;

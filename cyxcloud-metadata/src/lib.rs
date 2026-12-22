@@ -60,7 +60,7 @@ pub mod topology;
 pub use cache::{Cache, CacheConfig, CacheError, OptionalCache};
 pub use health::{HealthChecker, HealthConfig, HealthMonitor, HealthStatus, HealthSummary};
 pub use models::*;
-pub use postgres::{Database, DbConfig, DbError, FaultToleranceConfig, HELD_NODE_HEARTBEAT_SECS};
+pub use postgres::{Database, DbConfig, DbError, FaultToleranceConfig};
 pub use quorum::{QuorumConfig, QuorumCoordinator, QuorumError, QuorumResult};
 pub use topology::{PlacementConfig, PlacementEngine, PlacementNode, RebalanceSuggestion};
 
@@ -291,7 +291,6 @@ impl MetadataService {
                 datacenter: None,
                 region: None,
                 version: None,
-                wallet_address: None,
                 public_key: None,
                 access_secret: None,
             })
@@ -503,21 +502,6 @@ impl MetadataService {
     // =========================================================================
     // USER OPERATIONS
     // =========================================================================
-
-    /// Get or create user by wallet
-    pub async fn get_or_create_user(&self, wallet_address: &str) -> Result<User> {
-        if let Some(user) = self.db.get_user_by_wallet(wallet_address).await? {
-            return Ok(user);
-        }
-
-        let user = self
-            .db
-            .create_user(Some(wallet_address), None, None)
-            .await?;
-
-        info!(user_id = %user.id, wallet = %wallet_address, "User created");
-        Ok(user)
-    }
 
     /// The users row for an account identified by a UUID the caller already
     /// trusts (a validated token), created on first sight.

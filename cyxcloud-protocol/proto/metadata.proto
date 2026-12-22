@@ -96,6 +96,6 @@ message FileMetadata {
     bool encrypted = 6;
     int64 created_at = 7;
     int64 modified_at = 8;
-    string owner = 9;           // Wallet address or public key
+    string owner = 9;           // Owner's user id or public key
     map<string, string> custom = 10;
 }

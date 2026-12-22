@@ -2,14 +2,12 @@
 //!
 //! Provides:
 //! - JWT token generation and validation
-//! - Wallet signature verification (Solana/Ed25519)
 //! - API key management
 //! - Authentication middleware
 
 #![allow(unused_imports)]
 
 use chrono::{Duration, Utc};
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, TokenData, Validation};
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
@@ -33,12 +31,6 @@ pub enum AuthError {
 
     #[error("Token has been revoked")]
     Revoked,
-
-    #[error("Invalid signature")]
-    InvalidSignature,
-
-    #[error("Invalid wallet address")]
-    InvalidWalletAddress,
 
     #[error("User not found")]
     UserNotFound,
@@ -77,17 +69,13 @@ pub struct Claims {
     #[serde(default = "default_user_type")]
     pub user_type: String,
 
-    /// Wallet address (optional)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub wallet: Option<String>,
-
     /// Permissions
     #[serde(default)]
     pub permissions: Vec<String>,
 
-    /// What the token is for (`TokenType::claim`): access, refresh, node,
-    /// api_key. Every token CyxCloud issues has it; CyxWiz API sign-in tokens
-    /// (no `jti`) have none and count as access tokens.
+    /// What the token is for (`TokenType::claim`): access, node, api_key.
+    /// Every token CyxCloud issues has it; CyxWiz API sign-in tokens (no
+    /// `jti`) have none and count as access tokens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typ: Option<String>,
 
@@ -144,8 +132,6 @@ impl Claims {
 pub enum TokenType {
     /// Short-lived access token (1 hour)
     Access,
-    /// Long-lived refresh token (7 days)
-    Refresh,
     /// Node authentication token (24 hours)
     Node,
     /// API key token (no expiration by default)
@@ -157,7 +143,6 @@ impl TokenType {
     pub fn claim(&self) -> &'static str {
         match self {
             Self::Access => "access",
-            Self::Refresh => "refresh",
             Self::Node => "node",
             Self::ApiKey => "api_key",
         }
@@ -167,7 +152,6 @@ impl TokenType {
     pub fn lifetime_secs(&self) -> i64 {
         match self {
             Self::Access => 3600,            // 1 hour
-            Self::Refresh => 7 * 24 * 3600,  // 7 days
             Self::Node => 24 * 3600,         // 24 hours
             Self::ApiKey => 365 * 24 * 3600, // 1 year (effectively no expiration)
         }
@@ -189,9 +173,6 @@ pub struct AuthConfig {
     /// Audience claim for JWTs
     pub audience: String,
 
-    /// Whether to require wallet verification
-    pub require_wallet_verification: bool,
-
     /// Skip issuer validation (for cross-service token sharing)
     pub skip_issuer_validation: bool,
 }
@@ -205,7 +186,6 @@ impl Default for AuthConfig {
             issuer: "cyxcloud-gateway".to_string(),
             accepted_issuers: vec!["cyxwiz-api".to_string()],
             audience: "cyxcloud".to_string(),
-            require_wallet_verification: false,
             skip_issuer_validation: false, // Issuer validation enabled by default
         }
     }
@@ -243,10 +223,6 @@ impl AuthConfig {
 
         let audience = std::env::var("JWT_AUDIENCE").unwrap_or_else(|_| "cyxcloud".to_string());
 
-        let require_wallet = std::env::var("REQUIRE_WALLET_VERIFICATION")
-            .map(|v| v == "1" || v.to_lowercase() == "true")
-            .unwrap_or(false);
-
         // Default to false: issuer validation is enabled by default for security.
         // Set JWT_SKIP_ISSUER_VALIDATION=true only if you need cross-service token sharing
         // without issuer checks (not recommended for production).
@@ -259,7 +235,6 @@ impl AuthConfig {
             issuer,
             accepted_issuers,
             audience,
-            require_wallet_verification: require_wallet,
             skip_issuer_validation: skip_issuer,
         }
     }
@@ -332,11 +307,10 @@ impl AuthService {
         &self,
         user_id: &str,
         token_type: TokenType,
-        wallet: Option<String>,
         permissions: Vec<String>,
     ) -> AuthResult<String> {
         let lifetime = token_type.lifetime_secs();
-        self.generate_token_for(user_id, token_type, wallet, permissions, lifetime)
+        self.generate_token_for(user_id, token_type, permissions, lifetime)
     }
 
     /// Generate a JWT token that lives `lifetime_secs` (an API key's chosen
@@ -345,7 +319,6 @@ impl AuthService {
         &self,
         user_id: &str,
         token_type: TokenType,
-        wallet: Option<String>,
         permissions: Vec<String>,
         lifetime_secs: i64,
     ) -> AuthResult<String> {
@@ -353,7 +326,7 @@ impl AuthService {
         let exp = now + Duration::seconds(lifetime_secs);
 
         let user_type = match token_type {
-            TokenType::Access | TokenType::Refresh => "user",
+            TokenType::Access => "user",
             TokenType::Node => "node",
             TokenType::ApiKey => "api_key",
         };
@@ -365,7 +338,6 @@ impl AuthService {
             nbf: now.timestamp(),
             jti: Uuid::new_v4().to_string(),
             user_type: user_type.to_string(),
-            wallet,
             permissions,
             typ: Some(token_type.claim().to_string()),
             iss: None,
@@ -377,9 +349,8 @@ impl AuthService {
 
     /// Validate a token presented to use the service (access, node or API key
     /// token, or a CyxWiz API sign-in token) and return its claims. A
-    /// refresh token is refused here: it is only good at
-    /// /api/v1/auth/refresh (`validate_refresh_token`). A CyxCloud token
-    /// without a `typ` (issued before token types) is refused too.
+    /// CyxCloud token of any other type, or without a `typ` (issued before
+    /// token types), is refused.
     pub async fn validate_token(&self, token: &str) -> AuthResult<Claims> {
         let claims = self.decode_unrevoked(token).await?;
         if claims.jti.is_empty() {
@@ -395,22 +366,13 @@ impl AuthService {
         }
         match claims.typ.as_deref() {
             Some("access") | Some("node") | Some("api_key") => Ok(claims),
-            Some("refresh") => Err(AuthError::InvalidToken(
-                "a refresh token cannot be used for access".to_string(),
+            Some(_) => Err(AuthError::InvalidToken(
+                "not an access, node or API key token".to_string(),
             )),
-            _ => Err(AuthError::InvalidToken(
+            None => Err(AuthError::InvalidToken(
                 "token has no type; sign in again".to_string(),
             )),
         }
-    }
-
-    /// Validate a refresh token (only at /api/v1/auth/refresh).
-    pub async fn validate_refresh_token(&self, token: &str) -> AuthResult<Claims> {
-        let claims = self.decode_unrevoked(token).await?;
-        if claims.typ.as_deref() != Some("refresh") {
-            return Err(AuthError::InvalidToken("not a refresh token".to_string()));
-        }
-        Ok(claims)
     }
 
     /// Decode a token (signature, expiry, issuer) and check it is not revoked.
@@ -490,67 +452,6 @@ impl AuthService {
         }
     }
 
-    /// Verify a Solana wallet signature
-    ///
-    /// The message should be a challenge string that was signed by the wallet.
-    /// The signature should be base58-encoded.
-    pub fn verify_wallet_signature(
-        &self,
-        wallet_address: &str,
-        message: &[u8],
-        signature_b58: &str,
-    ) -> AuthResult<bool> {
-        // Decode the wallet address (base58 public key)
-        let pubkey_bytes = bs58::decode(wallet_address)
-            .into_vec()
-            .map_err(|_| AuthError::InvalidWalletAddress)?;
-
-        if pubkey_bytes.len() != 32 {
-            return Err(AuthError::InvalidWalletAddress);
-        }
-
-        // Parse the public key
-        let pubkey_array: [u8; 32] = pubkey_bytes
-            .try_into()
-            .map_err(|_| AuthError::InvalidWalletAddress)?;
-
-        let verifying_key =
-            VerifyingKey::from_bytes(&pubkey_array).map_err(|_| AuthError::InvalidWalletAddress)?;
-
-        // Decode the signature (base58)
-        let sig_bytes = bs58::decode(signature_b58)
-            .into_vec()
-            .map_err(|_| AuthError::InvalidSignature)?;
-
-        if sig_bytes.len() != 64 {
-            return Err(AuthError::InvalidSignature);
-        }
-
-        let sig_array: [u8; 64] = sig_bytes
-            .try_into()
-            .map_err(|_| AuthError::InvalidSignature)?;
-
-        let signature = Signature::from_bytes(&sig_array);
-
-        // Verify the signature
-        verifying_key
-            .verify(message, &signature)
-            .map_err(|_| AuthError::InvalidSignature)?;
-
-        Ok(true)
-    }
-
-    /// Generate a challenge message for wallet authentication
-    pub fn generate_challenge(&self) -> (String, String) {
-        let nonce = Uuid::new_v4().to_string();
-        let timestamp = Utc::now().timestamp();
-        let message = format!(
-            "Sign this message to authenticate with CyxCloud.\n\nNonce: {}\nTimestamp: {}",
-            nonce, timestamp
-        );
-        (nonce, message)
-    }
-
     /// Whether these claims may do something that needs `permission`. A
     /// user's sign-in or access token acts for the whole account (its own
     /// data); an API key may do only what it was created with
@@ -563,19 +464,6 @@ impl AuthService {
             _ => true,
         }
     }
-}
-
-/// Request body for wallet login
-#[derive(Debug, Deserialize)]
-pub struct WalletLoginRequest {
-    /// Wallet address (base58 public key)
-    pub wallet_address: String,
-
-    /// Challenge message that was signed
-    pub message: String,
-
-    /// Signature (base58)
-    pub signature: String,
 }
 
 /// Request body for API key creation
@@ -592,45 +480,11 @@ pub struct CreateApiKeyRequest {
     pub expires_in_days: Option<i64>,
 }
 
-/// Response for authentication endpoints
-#[derive(Debug, Serialize)]
-pub struct AuthResponse {
-    /// Access token
-    pub access_token: String,
-
-    /// Refresh token (for user auth)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub refresh_token: Option<String>,
-
-    /// Token type (always "Bearer")
-    pub token_type: String,
-
-    /// Expiration time in seconds
-    pub expires_in: i64,
-
-    /// User ID
-    pub user_id: String,
-}
-
-/// Response for challenge generation
-#[derive(Debug, Serialize)]
-pub struct ChallengeResponse {
-    /// Nonce (should be stored temporarily)
-    pub nonce: String,
-
-    /// Message to sign
-    pub message: String,
-
-    /// Challenge expires at (Unix timestamp)
-    pub expires_at: i64,
-}
-
 /// User info from token
 #[derive(Debug, Clone)]
 pub struct AuthUser {
     pub id: String,
     pub user_type: String,
-    pub wallet: Option<String>,
     pub permissions: Vec<String>,
 }
 
@@ -639,7 +493,6 @@ impl From<Claims> for AuthUser {
         Self {
             id: claims.sub,
             user_type: claims.user_type,
-            wallet: claims.wallet,
             permissions: claims.permissions,
         }
     }
@@ -669,7 +522,6 @@ mod tests {
             .generate_token(
                 "user-123",
                 TokenType::Access,
-                Some("wallet-address".to_string()),
                 vec!["storage:read".to_string()],
             )
             .unwrap();
@@ -681,18 +533,7 @@ mod tests {
         let claims = rt.block_on(auth.validate_token(&token)).unwrap();
 
         assert_eq!(claims.sub, "user-123");
-        assert_eq!(claims.wallet, Some("wallet-address".to_string()));
         assert!(claims.permissions.contains(&"storage:read".to_string()));
-    }
-
-    #[test]
-    fn test_generate_challenge() {
-        let auth = AuthService::new(AuthConfig::default());
-        let (nonce, message) = auth.generate_challenge();
-
-        assert!(!nonce.is_empty());
-        assert!(message.contains(&nonce));
-        assert!(message.contains("CyxCloud"));
     }
 
     #[tokio::test]
@@ -736,45 +577,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_refresh_token_is_only_good_for_refreshing() {
+    async fn only_access_node_and_api_key_tokens_are_accepted() {
         let config = AuthConfig::default();
         let secret = config.jwt_secret.clone();
         let auth = AuthService::new(config);
-        let refresh = auth
-            .generate_token("user-1", TokenType::Refresh, None, vec![])
-            .unwrap();
         let access = auth
-            .generate_token("user-1", TokenType::Access, None, vec![])
+            .generate_token("user-1", TokenType::Access, vec![])
             .unwrap();
-
-        assert!(
-            auth.validate_token(&refresh).await.is_err(),
-            "refresh refused for access"
-        );
-        assert_eq!(
-            auth.validate_refresh_token(&refresh).await.unwrap().sub,
-            "user-1"
-        );
-        assert!(
-            auth.validate_refresh_token(&access).await.is_err(),
-            "access refused for refresh"
-        );
         assert!(auth.validate_token(&access).await.is_ok());
 
-        // A CyxCloud token from before token types (a jti, no typ) is refused.
         let now = chrono::Utc::now().timestamp();
-        let old = serde_json::json!({
+        let sign = |claims: serde_json::Value| {
+            jsonwebtoken::encode(
+                &jsonwebtoken::Header::default(),
+                &claims,
+                &jsonwebtoken::EncodingKey::from_secret(&secret),
+            )
+            .unwrap()
+        };
+        // A token of another type (an old gateway refresh token) is refused.
+        let refresh = sign(serde_json::json!({
+            "sub": "user-1", "iat": now, "nbf": now, "exp": now + 3600,
+            "jti": "refresh-token", "user_type": "user", "permissions": [],
+            "typ": "refresh"
+        }));
+        assert!(auth.validate_token(&refresh).await.is_err());
+
+        // A CyxCloud token from before token types (a jti, no typ) is refused.
+        let old = sign(serde_json::json!({
             "sub": "user-1", "iat": now, "nbf": now, "exp": now + 3600,
             "jti": "old-token", "user_type": "user", "permissions": []
-        });
-        let old = jsonwebtoken::encode(
-            &jsonwebtoken::Header::default(),
-            &old,
-            &jsonwebtoken::EncodingKey::from_secret(&secret),
-        )
-        .unwrap();
+        }));
         assert!(auth.validate_token(&old).await.is_err());
-        assert!(auth.validate_refresh_token(&old).await.is_err());
     }
 
     #[tokio::test]
@@ -811,7 +645,6 @@ mod tests {
             nbf: 0,
             jti: "jti".to_string(),
             user_type: "user".to_string(),
-            wallet: None,
             permissions: permissions.iter().map(|p| p.to_string()).collect(),
             typ: Some(typ.to_string()),
             iss: None,

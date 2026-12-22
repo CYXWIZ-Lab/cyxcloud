@@ -37,7 +37,7 @@ pub struct FileMetadata {
     /// Last modified timestamp
     pub modified_at: i64,
 
-    /// Owner's public key or wallet address
+    /// Owner's user id or public key
     pub owner: Option<String>,
 
     /// Custom metadata (JSON-like)

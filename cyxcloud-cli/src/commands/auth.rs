@@ -221,22 +221,6 @@ pub async fn whoami(cyxwiz_client: &CyxWizClient) -> Result<()> {
         if let Some(name) = &p.name {
             println!("{:12} {}", style("Name:").dim(), style(name).cyan());
         }
-
-        if let Some(wallet) = &p.cyx_wallet {
-            println!(
-                "{:12} {}",
-                style("Wallet:").dim(),
-                style(&wallet.public_key).cyan()
-            );
-        } else if let Some(ext_wallet) = &p.external_wallet {
-            println!("{:12} {}", style("Wallet:").dim(), style(ext_wallet).cyan());
-        } else {
-            println!(
-                "{:12} {}",
-                style("Wallet:").dim(),
-                style("(not linked)").dim()
-            );
-        }
     }
 
     println!();

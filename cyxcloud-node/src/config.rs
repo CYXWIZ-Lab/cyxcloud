@@ -43,7 +43,7 @@ pub struct NodeConfig {
     #[serde(default)]
     pub central: CentralServerSettings,
 
-    /// CyxWiz API connection (for auth, machines, wallets)
+    /// CyxWiz API connection (for auth and machines)
     #[serde(default)]
     pub cyxwiz_api: CyxWizApiSettings,
 }
@@ -221,10 +221,6 @@ pub struct NodeIdentity {
     /// Node zone within region
     #[serde(default)]
     pub zone: Option<String>,
-
-    /// Operator wallet address (Solana) for payments
-    #[serde(default)]
-    pub wallet_address: Option<String>,
 }
 
 impl Default for NodeIdentity {
@@ -234,7 +230,6 @@ impl Default for NodeIdentity {
             name: default_node_name(),
             region: None,
             zone: None,
-            wallet_address: None,
         }
     }
 }
@@ -507,7 +502,7 @@ fn default_connect_timeout() -> u64 {
     10
 }
 
-/// CyxWiz API connection configuration (for auth, machines, wallets)
+/// CyxWiz API connection configuration (for auth and machines)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CyxWizApiSettings {
     /// CyxWiz API base URL
@@ -708,10 +703,12 @@ mod tests {
     #[test]
     fn old_config_with_blockchain_table_still_loads() {
         // Configs written before the Solana integration was removed keep a
-        // [blockchain] table (and the shared file a [blockchain] RPC URL).
+        // [blockchain] table and a [node] wallet_address (and the shared file
+        // a [blockchain] RPC URL).
         let toml = r#"
             [node]
             name = "old-node"
+            wallet_address = "11111111111111111111111111111111"
 
             [blockchain]
             enabled = true

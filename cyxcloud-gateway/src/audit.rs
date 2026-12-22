@@ -13,7 +13,7 @@ use tracing::info;
 pub enum AuditEvent {
     /// User authentication attempt
     AuthAttempt {
-        method: String, // "wallet", "api_key", "refresh"
+        method: String, // "api_key", "cyxwiz_token"
         success: bool,
         user_id: Option<String>,
         ip: Option<String>,
@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn test_audit_event_serialization() {
         let event = AuditEvent::AuthAttempt {
-            method: "wallet".to_string(),
+            method: "api_key".to_string(),
             success: true,
             user_id: Some("user-123".to_string()),
             ip: Some("127.0.0.1".to_string()),
@@ -118,14 +118,14 @@ mod tests {
 
         let json = serde_json::to_string(&event).unwrap();
         assert!(json.contains("auth_attempt"));
-        assert!(json.contains("wallet"));
+        assert!(json.contains("api_key"));
         assert!(json.contains("user-123"));
     }
 
     #[test]
     fn test_rate_limit_event() {
         let event = AuditEvent::RateLimited {
-            endpoint: "/api/v1/auth/challenge".to_string(),
+            endpoint: "/api/v1/auth/api-keys".to_string(),
             ip: "10.0.0.1".to_string(),
             limit: 10,
         };
