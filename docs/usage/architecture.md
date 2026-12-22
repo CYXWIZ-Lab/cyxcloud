@@ -50,11 +50,10 @@ What a node loss costs: a chunk needs any 10 of its 14 shards. With one node eve
 
 ## Token types
 
-Every token the gateway issues carries `typ`: `access` (1 h), `refresh`
-(7 days), `node` (24 h) or `api_key` (the `expires_in_days` asked for,
-1 to 365, default 90). A refresh token is accepted only by
-`POST /api/v1/auth/refresh` (which answers a new access token) and refused
-everywhere else; anything but a refresh token is refused there.
+Users sign in at the CyxWiz API; the gateway has no sign-in of its own. It
+issues tokens that carry `typ`: `node` (24 h, from `RegisterNode`) and
+`api_key` (the `expires_in_days` asked for, 1 to 365, default 90); `access`
+(1 h) is accepted too. A token of any other type is refused.
 
 - A gateway-issued token without `typ` (issued before 2026-10-31, including
   API keys) is refused: sign in again or create a new API key (nodes
@@ -79,9 +78,9 @@ everywhere else; anything but a refresh token is refused there.
 - Logging out with an API key revokes that key. Keys from before
   2026-11-01 that hold `*`, node rights or no permissions now reach
   nothing; create new ones.
-- `POST /api/v1/auth/logout` revokes the access token it is called with and,
-  given `{"refresh_token": ...}` of the same user, the refresh token too.
-  A revocation lasts until the token would have expired.
+- `POST /api/v1/auth/logout` revokes the token it is called with (a CyxWiz
+  API sign-in token has no `jti` and simply expires). A revocation lasts
+  until the token would have expired.
 
 ## Running a node
 
@@ -172,9 +171,9 @@ An admin holds a storage node in `maintenance` from the admin site's Drive page
 - takes no new chunks and is never a placement or repair target (those read
   online nodes only);
 - while it heartbeats (last heartbeat within 5 minutes,
-  `HELD_NODE_HEARTBEAT_SECS`) it still serves the chunks it holds and earns
-  uptime; once its heartbeats stop, reads skip it and it earns none. The
-  Drive page flags a held node that has stopped heartbeating;
+  `HELD_NODE_HEARTBEAT_SECS`) it still serves the chunks it holds; once its
+  heartbeats stop, reads skip it. The Drive page flags a held node that has
+  stopped heartbeating;
 - stays in maintenance across heartbeats, re-registration (a restart) and its
   own `DrainNode` request (refused), and the monitor does not mark it offline;
 - returns to `online` only when an admin releases it (the monitor then marks

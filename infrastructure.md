@@ -1,7 +1,5 @@
 # CyxCloud: Datacenter-Grade Distributed Storage Architecture
 
-> Note: the Solana integration (the gateway and node `blockchain` build feature) was removed on 2026-11-04. Solana and on-chain parts of this document are historical.
-
 ## 1. RAID Implementation Strategy for Distributed Storage
 
 ### Software RAID vs Hardware RAID in Distributed Systems
@@ -135,10 +133,6 @@ rayon = "1.8"            # Data parallelism
 crossbeam = "0.8"        # Lock-free data structures
 parking_lot = "0.12"     # Faster mutexes
 memmap2 = "0.9"          # Memory-mapped files
-
-# ===== Blockchain =====
-solana-sdk = "1.18"
-solana-client = "1.18"
 ```
 
 ### Technology Rationale
@@ -446,7 +440,6 @@ pub enum HealthStatus {
 ### Phase 5: Integration & Deployment (Weeks 17-20)
 - [ ] Integrate with CyxWiz Engine (C++ client)
 - [ ] Integrate with CyxWiz Central Server
-- [ ] Implement Solana payment integration
 - [ ] Deploy to testnet (100+ nodes)
 
 ---
@@ -456,5 +449,4 @@ pub enum HealthStatus {
 1. **Storage economics**: Target $/TB/month vs AWS S3 ($23/TB)?
 2. **Geographic distribution**: How many regions for initial launch?
 3. **Hardware specs**: Minimum server requirements?
-4. **Blockchain settlement**: Real-time micropayments or daily batching?
-5. **Compliance**: GDPR, data sovereignty, encryption key escrow?
+4. **Compliance**: GDPR, data sovereignty, encryption key custody?

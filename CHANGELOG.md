@@ -5,6 +5,33 @@ All notable changes to CyxCloud will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Removed
+
+CyxCloud has no token, staking, wallets or on-chain payments. Everything left of
+the blockchain is gone:
+
+- **Gateway**: the payment daemon (per-epoch node uptime, slashing records,
+  dry-run reward shares) and its settings `PAYMENT_ACCUMULATE_INTERVAL_SECS`
+  and `EXTENDED_DOWNTIME_THRESHOLD_SECS`; wallet sign-in
+  (`GET /api/v1/auth/challenge`, `POST /api/v1/auth/wallet`) with
+  `REQUIRE_WALLET_VERIFICATION`; gateway refresh tokens and
+  `POST /api/v1/auth/refresh` (only wallet sign-in issued them); the `wallet`
+  JWT claim and the `wallet` field of `GET /api/v1/auth/me`. Users sign in
+  with their CyxWiz account; `POST /api/v1/auth/logout` revokes the token it
+  is called with and ignores a body.
+- **Storage node**: the `[node] wallet_address` setting, the wallet taken from
+  the CyxWiz profile and saved with the node's credentials, and the wallet
+  balance call.
+- **Protocol**: `NodeInfo.wallet_address` (field 3 is reserved).
+- **Metadata**: wallet and payment models and queries. Migration
+  `013_drop_wallets_and_payments.sql` drops `node_epoch_uptime`,
+  `node_slashing_events`, `payment_epochs`, the `node_uptime_summary` view and
+  the `wallet_address` columns of `nodes` and `users`.
+- **CLI**: the wallet line of `cyxcloud whoami`.
+- **Docs**: token, staking, rewards, plans priced in tokens and Solana setup.
+
 ## [0.2.0] - 2025-12-31
 
 ### Added

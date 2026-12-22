@@ -1,20 +1,17 @@
 # CyxCloud Use Cases Guide
 
-> Note: the Solana integration (the gateway and node `blockchain` build feature) was removed on 2026-11-04. Solana and on-chain parts of this document are historical.
-
-This guide covers real-world use cases for CyxCloud distributed storage. Whether you're storing files, running ML workloads, or earning tokens as a node operator, this document shows you how.
+This guide covers real-world use cases for CyxCloud distributed storage. Whether you're storing files, running ML workloads, or contributing storage as a node operator, this document shows you how.
 
 ## Table of Contents
 
 1. [Who is CyxCloud For?](#who-is-cyxcloud-for)
 2. [Use Case 1: Personal Cloud Storage](#use-case-1-personal-cloud-storage)
 3. [Use Case 2: ML Dataset Storage](#use-case-2-ml-dataset-storage)
-4. [Use Case 3: Running a Storage Node (Mining)](#use-case-3-running-a-storage-node-mining)
+4. [Use Case 3: Running a Storage Node](#use-case-3-running-a-storage-node)
 5. [Use Case 4: Developer Integration](#use-case-4-developer-integration)
 6. [Use Case 5: Enterprise Backup](#use-case-5-enterprise-backup)
 7. [Web Dashboard Guide](#web-dashboard-guide)
-8. [Subscription Management](#subscription-management)
-9. [Troubleshooting Common Issues](#troubleshooting-common-issues)
+8. [Troubleshooting Common Issues](#troubleshooting-common-issues)
 
 ---
 
@@ -24,7 +21,7 @@ This guide covers real-world use cases for CyxCloud distributed storage. Whether
 |-----------|----------|----------|
 | **Individuals** | Personal file storage, backups | Distributed, fault-tolerant |
 | **ML Engineers** | Dataset storage, model checkpoints | Optimized for large files, CyxWiz integration |
-| **Node Operators** | Earn CYXWIZ tokens | Passive income from spare storage |
+| **Node Operators** | Contribute spare storage | Put idle disks to work for the network |
 | **Developers** | S3-compatible storage backend | Drop-in replacement, no vendor lock-in |
 | **Enterprises** | Distributed backups, compliance | Geographic redundancy, audit trail |
 
@@ -34,21 +31,10 @@ This guide covers real-world use cases for CyxCloud distributed storage. Whether
 
 Store your personal files on a distributed network with end-to-end encryption.
 
-### Step 1: Create Account and Subscribe
+### Step 1: Create an Account
 
-1. Visit the CyxWiz web dashboard: `https://app.cyxwiz.com`
-2. Create an account or login
-3. Navigate to **Drive > Upgrade**
-4. Choose a storage plan:
-
-| Plan | Storage | Monthly Price |
-|------|---------|---------------|
-| Free | 5 GB | 0 CYXWIZ |
-| Starter | 100 GB | 10 CYXWIZ |
-| Pro | 1 TB | 50 CYXWIZ |
-| Enterprise | 10 TB | 200 CYXWIZ |
-
-5. Pay with CYXWIZ tokens from your CyxWallet
+1. Visit the CyxWiz website: `https://cyxwiz.ai`
+2. Create an account or sign in
 
 ### Step 2: Upload Files via Web Dashboard
 
@@ -222,9 +208,9 @@ custom/v2/images/            2.4 GB      2025-12-23T09:15:00Z
 
 ---
 
-## Use Case 3: Running a Storage Node (Mining)
+## Use Case 3: Running a Storage Node
 
-Earn CYXWIZ tokens by providing storage to the network.
+Contribute spare storage to the network with your CyxWiz account.
 
 ### Requirements
 
@@ -253,10 +239,9 @@ Create `node-config.toml`:
 
 ```toml
 [node]
-id = "my-mining-node-001"
+id = "my-storage-node-001"
 name = "My Home Server"
 region = "us-east"
-wallet_address = "YOUR_SOLANA_WALLET_ADDRESS"
 
 [storage]
 data_dir = "/data/cyxcloud"
@@ -303,14 +288,14 @@ port = 9090
 
 Please login with your CyxWiz account to register this node.
 
-Email: miner@example.com
+Email: user@example.com
 Password: ••••••••
 
 Logging in...
 ✓ Login successful! Welcome, John Doe!
 
 Registering machine...
-✓ Machine registered: my-mining-node-001
+✓ Machine registered: my-storage-node-001
 
 ========================================
   Storage Node Running
@@ -320,24 +305,9 @@ Registering machine...
 ========================================
 ```
 
-### Step 4: Stake CYXWIZ Tokens
+### Step 4: Monitor the Node
 
-To receive job assignments and earn rewards, stake tokens:
-
-```bash
-# Using Solana CLI
-solana transfer YOUR_NODE_STAKE_PDA 500 --allow-unfunded-recipient
-
-# Or via CyxWiz web dashboard:
-# 1. Go to Dashboard > Wallet
-# 2. Click "Stake for Storage Node"
-# 3. Enter amount (minimum 500 CYXWIZ)
-# 4. Confirm transaction
-```
-
-### Step 5: Monitor Earnings
-
-Check your node status and earnings:
+Check your node status:
 
 ```bash
 # View metrics
@@ -356,27 +326,9 @@ curl http://localhost:9090/metrics | grep cyxcloud
 2. View your node's:
    - Online status
    - Storage used/available
-   - Earnings (CYXWIZ/day)
    - Uptime percentage
 
-### Reward Calculation
-
-Rewards are distributed weekly based on:
-
-```
-Node Score = (Storage_Weight × 0.4) + (Uptime_Weight × 0.3) +
-             (Bandwidth_Weight × 0.2) + (Reputation_Weight × 0.1)
-
-Weekly Reward = (Node_Score / Total_Network_Score) × Weekly_Pool × 0.85
-```
-
-**Example:**
-- You provide 500 GB storage with 99% uptime
-- Network has 100 TB total storage
-- Weekly pool: 10,000 CYXWIZ
-- Your share: ~4.25 CYXWIZ/week (before stake weight bonus)
-
-### Step 6: Run as a Service
+### Step 5: Run as a Service
 
 **Linux (systemd):**
 
@@ -585,11 +537,6 @@ Set up automated backups with geographic redundancy.
 │  Primary Site   │────▶│  CyxCloud GW    │────▶│  Storage Nodes  │
 │  (Your Servers) │     │  (S3 API)       │     │  (Multi-region) │
 └─────────────────┘     └─────────────────┘     └─────────────────┘
-        │                                               │
-        │              ┌─────────────────┐             │
-        └─────────────▶│  Solana Chain   │◀────────────┘
-                       │  (Audit Trail)  │
-                       └─────────────────┘
 ```
 
 ### Step 1: Configure Backup Tool
@@ -644,13 +591,12 @@ restic restore latest --target /restore/
 ### Step 3: Monitor via Dashboard
 
 1. **Dashboard > Drive** - View storage usage
-2. **Dashboard > Billing** - Track costs
-3. **Dashboard > Activity** - Audit log of all operations
+2. **Dashboard > Activity** - Audit log of all operations
 
 ### Compliance Features
 
 - **Immutable Backups**: Enable versioning to prevent deletion
-- **Audit Trail**: All operations recorded on Solana blockchain
+- **Audit Trail**: The gateway's audit log records sign-ins and data operations
 - **Geographic Distribution**: Data replicated across regions
 - **Encryption**: Client-side encryption supported
 
@@ -668,15 +614,14 @@ The CyxWiz web dashboard provides a user-friendly interface for CyxCloud.
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
 │  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐        │
-│  │  Drive   │  │ Machines │  │  Wallet  │  │ Settings │        │
+│  │  Drive   │  │ Machines │  │ Activity │  │ Settings │        │
 │  └──────────┘  └──────────┘  └──────────┘  └──────────┘        │
 │                                                                 │
 │  Storage Usage                    Quick Actions                 │
 │  ┌─────────────────────────┐     ┌──────────────────────┐      │
 │  │ ████████░░░░ 45.2 GB    │     │ [Upload Files]       │      │
-│  │ of 100 GB (Starter)     │     │ [Create Folder]      │      │
-│  └─────────────────────────┘     │ [Upgrade Plan]       │      │
-│                                  └──────────────────────┘      │
+│  │ of 100 GB               │     │ [Create Folder]      │      │
+│  └─────────────────────────┘     └──────────────────────┘      │
 │  Recent Files                                                  │
 │  ┌─────────────────────────────────────────────────────┐      │
 │  │ 📄 report.pdf          2.3 MB    Dec 23, 2025      │      │
@@ -713,10 +658,9 @@ View and manage your storage nodes:
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
 │  ┌─────────────────────────────────────────────────────────┐   │
-│  │ ● my-mining-node-001                        [Online]    │   │
+│  │ ● my-storage-node-001                        [Online]    │   │
 │  │   Storage: 234.5 GB / 500 GB                            │   │
 │  │   Uptime: 99.8%                                         │   │
-│  │   Earnings: 12.5 CYXWIZ this week                       │   │
 │  │   Last heartbeat: 30 seconds ago                        │   │
 │  └─────────────────────────────────────────────────────────┘   │
 │                                                                 │
@@ -729,74 +673,6 @@ View and manage your storage nodes:
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-### Wallet Page
-
-Manage your CYXWIZ tokens and Solana wallet:
-
-- View SOL and CYXWIZ balances
-- Send/receive tokens
-- View transaction history
-- Stake tokens for storage nodes
-- Manage subscriptions
-
----
-
-## Subscription Management
-
-### Viewing Current Plan
-
-**Dashboard > Drive > Storage Usage**
-
-Shows:
-- Current plan (Free/Starter/Pro/Enterprise)
-- Storage used vs quota
-- Bandwidth used this period
-- Renewal date
-
-### Upgrading Plan
-
-1. Go to **Drive > Upgrade**
-2. Select payment method:
-   - **CYXWIZ Tokens** (Recommended) - Pay from CyxWallet
-   - **Credit Card** (Coming soon)
-3. Choose plan and billing period (Monthly/Yearly)
-4. Confirm transaction
-
-### Downgrading Plan
-
-1. Ensure storage used is below new plan's limit
-2. Go to **Settings > Subscription**
-3. Click "Change Plan"
-4. Select lower tier
-5. Confirm (takes effect at end of billing period)
-
-### Cancelling Subscription
-
-1. Go to **Settings > Subscription**
-2. Click "Cancel Subscription"
-3. Data is preserved for 30 days
-4. After 30 days, data moves to cold storage
-5. After 90 days, data is deleted
-
-### Transaction History
-
-View all blockchain transactions:
-
-**Dashboard > Wallet > Transactions**
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  Transaction History                                            │
-├─────────────────────────────────────────────────────────────────┤
-│  Date          Type              Amount      Status    Tx       │
-├─────────────────────────────────────────────────────────────────┤
-│  Dec 23, 2025  Subscription      -10 CYXWIZ  ✓ Success [View]   │
-│  Dec 22, 2025  Node Reward       +4.25 CYXWIZ ✓ Success [View]  │
-│  Dec 15, 2025  Stake             -500 CYXWIZ ✓ Success [View]   │
-│  Dec 01, 2025  Subscription      -10 CYXWIZ  ✓ Success [View]   │
-└─────────────────────────────────────────────────────────────────┘
-```
-
 ---
 
 ## Troubleshooting Common Issues
@@ -806,8 +682,8 @@ View all blockchain transactions:
 **Cause:** Exceeded storage quota
 
 **Solution:**
-1. Check quota: **Drive > Storage Usage**
-2. Delete unused files or upgrade plan
+1. Check usage: **Drive > Storage Usage**
+2. Delete unused files
 3. Retry upload
 
 ### "Connection refused" when running node
@@ -825,14 +701,6 @@ ping gateway.cyxcloud.io
 # Check firewall allows outbound 443, 50051
 ```
 
-### "Invalid wallet address" error
-
-**Cause:** Wallet address format incorrect
-
-**Solution:**
-- Ensure using Solana base58 address (44 characters)
-- Example: `4Y5HWB9W9SELq3Yoyf7mK7KF5kTbuaGxd2BMvn3AyAG8`
-
 ### Node shows "Offline" in dashboard
 
 **Cause:** Heartbeat not reaching gateway
@@ -842,15 +710,6 @@ ping gateway.cyxcloud.io
 2. Verify `central.address` in config is correct
 3. Ensure port 50051 is open for outbound connections
 4. Check JWT token hasn't expired (re-login if needed)
-
-### "Insufficient funds" when subscribing
-
-**Cause:** Not enough CYXWIZ in CyxWallet
-
-**Solution:**
-1. Check balance: **Dashboard > Wallet**
-2. Acquire CYXWIZ tokens from exchange
-3. Or earn by running a storage node
 
 ### Slow upload speeds
 
@@ -911,12 +770,3 @@ ping gateway.cyxcloud.io
 | `/s3/<bucket>?list-type=2` | GET | List objects |
 | `/health` | GET | Health check |
 | `/ws` | WebSocket | Real-time events |
-
-### Storage Plans
-
-| Plan | Storage | Monthly | Yearly (20% off) |
-|------|---------|---------|------------------|
-| Free | 5 GB | 0 | - |
-| Starter | 100 GB | 10 CYXWIZ | 96 CYXWIZ |
-| Pro | 1 TB | 50 CYXWIZ | 480 CYXWIZ |
-| Enterprise | 10 TB | 200 CYXWIZ | 1,920 CYXWIZ |

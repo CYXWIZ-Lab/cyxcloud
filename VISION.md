@@ -1,7 +1,5 @@
 # CyxCloud Vision & Ecosystem Integration
 
-> Note: the Solana integration (the gateway and node `blockchain` build feature) was removed on 2026-11-04. Solana and on-chain parts of this document are historical.
-
 This document outlines how CyxCloud integrates with the CyxWiz ecosystem, its use cases, and considerations for building a distributed storage platform.
 
 ## Table of Contents
@@ -13,10 +11,9 @@ This document outlines how CyxCloud integrates with the CyxWiz ecosystem, its us
 5. [Public Dataset Library (CyxHub)](#public-dataset-library-cyxhub)
 6. [Search & Discovery](#search--discovery)
 7. [Content Moderation & Anti-Piracy](#content-moderation--anti-piracy)
-8. [Monetization & Economics](#monetization--economics)
-9. [Additional Considerations](#additional-considerations)
-10. [Technical Challenges](#technical-challenges)
-11. [Roadmap](#roadmap)
+8. [Additional Considerations](#additional-considerations)
+9. [Technical Challenges](#technical-challenges)
+10. [Roadmap](#roadmap)
 
 ---
 
@@ -48,11 +45,6 @@ This document outlines how CyxCloud integrates with the CyxWiz ecosystem, its us
 │  │  (GPU Workers)  │                      │   (Fast Path)   │               │
 │  └─────────────────┘                      └─────────────────┘               │
 │                                                                              │
-│  ┌─────────────────────────────────────────────────────────────────────┐    │
-│  │                         Solana Blockchain                            │    │
-│  │  • Storage payments    • Compute payments    • Dataset NFTs          │    │
-│  └─────────────────────────────────────────────────────────────────────┘    │
-│                                                                              │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -63,7 +55,6 @@ This document outlines how CyxCloud integrates with the CyxWiz ecosystem, its us
 | **Engine** | Load datasets directly into training pipelines |
 | **Central Server** | Match jobs to nodes with cached data (locality) |
 | **Server Nodes** | Stream training data from nearest CyxCloud nodes |
-| **Blockchain** | Payment for storage, dataset licensing NFTs |
 
 ### Data Flow for ML Training
 
@@ -111,7 +102,7 @@ This document outlines how CyxCloud integrates with the CyxWiz ecosystem, its us
 │  👨‍💻 ML Researcher                                          │
 │  ├── Needs: Large dataset storage, fast streaming           │
 │  ├── Uses: Engine integration, public datasets              │
-│  └── Pays: Storage + compute (CYXWIZ tokens)                │
+│  └── Signs in: CyxWiz account                               │
 │                                                              │
 │  🏢 Enterprise                                               │
 │  ├── Needs: Private storage, compliance, SLAs               │
@@ -119,14 +110,14 @@ This document outlines how CyxCloud integrates with the CyxWiz ecosystem, its us
 │  └── Pays: Premium storage tiers                            │
 │                                                              │
 │  👥 Data Provider                                            │
-│  ├── Needs: Monetize datasets, licensing                    │
-│  ├── Uses: Dataset NFTs, access control, analytics          │
-│  └── Earns: Revenue share from dataset sales                │
+│  ├── Needs: Publish datasets with clear licensing           │
+│  ├── Uses: Access control, analytics                        │
+│  └── Gets: Attribution and usage statistics                 │
 │                                                              │
 │  💾 Storage Provider                                         │
-│  ├── Needs: Monetize spare disk space                       │
-│  ├── Uses: Run storage node, stake tokens                   │
-│  └── Earns: Storage fees + staking rewards                  │
+│  ├── Needs: Put spare disk space to use                     │
+│  ├── Uses: Run storage node with their CyxWiz account       │
+│  └── Gets: Reputation in the network                        │
 │                                                              │
 │  🎓 Student/Hobbyist                                         │
 │  ├── Needs: Free tier, public datasets                      │
@@ -147,7 +138,7 @@ This document outlines how CyxCloud integrates with the CyxWiz ecosystem, its us
 │                   Storage Rental Flow                        │
 ├─────────────────────────────────────────────────────────────┤
 │                                                              │
-│  1. User connects wallet (Solana)                           │
+│  1. User signs in with their CyxWiz account                 │
 │                    │                                         │
 │                    ▼                                         │
 │  2. Select storage tier                                     │
@@ -167,12 +158,7 @@ This document outlines how CyxCloud integrates with the CyxWiz ecosystem, its us
 │     • Region preference: US-West                            │
 │                    │                                         │
 │                    ▼                                         │
-│  4. Pay with CYXWIZ tokens (streamed per epoch)             │
-│     • Escrow: 1 month upfront                               │
-│     • Auto-renew: Optional                                  │
-│                    │                                         │
-│                    ▼                                         │
-│  5. Start uploading!                                        │
+│  4. Start uploading!                                        │
 │                                                              │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -191,12 +177,11 @@ This document outlines how CyxCloud integrates with the CyxWiz ecosystem, its us
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│  CyxCloud Dashboard                            [Wallet: 0x...]│
+│  CyxCloud Dashboard                            [User ▼]      │
 ├─────────────────────────────────────────────────────────────┤
 │                                                              │
 │  📊 Overview                                                 │
 │  ├── Used: 45.2 GB / 100 GB                                 │
-│  ├── Cost: 0.45 CYXWIZ/day                                  │
 │  └── Bandwidth: 12.3 GB this month                          │
 │                                                              │
 │  📁 Buckets                                                 │
@@ -237,7 +222,7 @@ This document outlines how CyxCloud integrates with the CyxWiz ecosystem, its us
 │  └── Download limits (optional)                             │
 │                                                              │
 │  👥 Shared (Specific Users)                                 │
-│  ├── Whitelist wallet addresses                             │
+│  ├── Allow-list of CyxWiz accounts                          │
 │  ├── Permission levels: Read, Write, Admin                  │
 │  ├── Audit log of access                                    │
 │  └── Revocable at any time                                  │
@@ -247,12 +232,6 @@ This document outlines how CyxCloud integrates with the CyxWiz ecosystem, its us
 │  ├── Listed in CyxHub (optional)                            │
 │  ├── Indexed for search                                     │
 │  └── Content hash as permanent URL                          │
-│                                                              │
-│  💰 Paid Access                                             │
-│  ├── Pay-per-download (set price)                           │
-│  ├── Subscription access (monthly)                          │
-│  ├── NFT-gated (hold specific NFT)                          │
-│  └── Smart contract escrow                                  │
 │                                                              │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -268,9 +247,9 @@ cyxcloud share create my-bucket/dataset.tar.gz \
 
 # Output: cyx://share/abc123...
 
-# Share with specific wallet
+# Share with a specific user
 cyxcloud share grant my-bucket \
-    --wallet 0x1234... \
+    --user user@example.com \
     --permission read
 
 # Make bucket public
@@ -296,7 +275,7 @@ cyxcloud hub publish my-bucket \
 │  ┌───────────────────────────────────────────────────────┐  │
 │  │ Principal          │ Read │ Write │ Delete │ Admin   │  │
 │  ├───────────────────────────────────────────────────────┤  │
-│  │ owner (0xABC...)   │  ✓   │   ✓   │   ✓    │   ✓     │  │
+│  │ owner (user-123)   │  ✓   │   ✓   │   ✓    │   ✓     │  │
 │  │ team:research      │  ✓   │   ✓   │   ✗    │   ✗     │  │
 │  │ user:0xDEF...      │  ✓   │   ✗   │   ✗    │   ✗     │  │
 │  │ link:abc123        │  ✓   │   ✗   │   ✗    │   ✗     │  │
@@ -365,8 +344,8 @@ cyxcloud hub publish my-bucket \
 │                                                              │
 │  1️⃣  Community-Funded Pool                                  │
 │  ┌─────────────────────────────────────────────────────┐    │
-│  │  • 1% of all storage fees go to public dataset fund │    │
-│  │  • DAO votes on which datasets to host              │    │
+│  │  • Capacity set aside for public datasets           │    │
+│  │  • Community votes on which datasets to host        │    │
 │  │  • Popular datasets get priority                    │    │
 │  │  • Minimum 3 months hosting commitment              │    │
 │  └─────────────────────────────────────────────────────┘    │
@@ -379,15 +358,7 @@ cyxcloud hub publish my-bucket \
 │  │  • Example: "Hosted by Anthropic"                   │    │
 │  └─────────────────────────────────────────────────────┘    │
 │                                                              │
-│  3️⃣  Contributor Staking                                    │
-│  ┌─────────────────────────────────────────────────────┐    │
-│  │  • Contributors stake CYXWIZ tokens                 │    │
-│  │  • Staking rewards pay for storage                  │    │
-│  │  • More stakes = longer hosting guarantee           │    │
-│  │  • Contributors earn reputation/badges              │    │
-│  └─────────────────────────────────────────────────────┘    │
-│                                                              │
-│  4️⃣  Mirror Network                                         │
+│  3️⃣  Mirror Network                                         │
 │  ┌─────────────────────────────────────────────────────┐    │
 │  │  • Academic institutions run mirrors                │    │
 │  │  • No storage cost (donated capacity)               │    │
@@ -424,7 +395,7 @@ cyxcloud hub publish my-bucket \
   },
 
   "contributors": [
-    {"name": "Stanford Vision Lab", "wallet": "0x..."}
+    {"name": "Stanford Vision Lab", "url": "https://image-net.org"}
   ],
 
   "citations": [
@@ -693,7 +664,7 @@ cyxcloud browse datasets/images/medical --sort downloads
 │  • Account terminated on legal request                      │
 │                                                              │
 │  Shared Encrypted Storage:                                  │
-│  • Encryption key escrowed with threshold scheme            │
+│  • Encryption key split with a threshold scheme             │
 │  • 3-of-5 moderators can decrypt for review                 │
 │  • Only used upon valid legal request                       │
 │  • Audit log of all decryption events                       │
@@ -727,90 +698,8 @@ cyxcloud browse datasets/images/medical --sort downloads
 │  • Erasure coding means no node has complete data           │
 │                                                              │
 │  Violations result in:                                      │
-│  • Stake slashing                                           │
 │  • Network exclusion                                        │
 │  • Legal liability transfer                                 │
-│                                                              │
-└─────────────────────────────────────────────────────────────┘
-```
-
----
-
-## Monetization & Economics
-
-### Token Economics (CYXWIZ)
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                  Token Flow Diagram                          │
-├─────────────────────────────────────────────────────────────┤
-│                                                              │
-│                    ┌───────────────┐                        │
-│                    │   Users Pay   │                        │
-│                    │   (Storage)   │                        │
-│                    └───────┬───────┘                        │
-│                            │                                 │
-│                            ▼                                 │
-│         ┌──────────────────┼──────────────────┐             │
-│         ▼                  ▼                  ▼             │
-│  ┌─────────────┐   ┌─────────────┐   ┌─────────────┐       │
-│  │   Storage   │   │   Protocol  │   │  Community  │       │
-│  │   Nodes     │   │   Treasury  │   │    Fund     │       │
-│  │   (85%)     │   │   (10%)     │   │    (5%)     │       │
-│  └─────────────┘   └─────────────┘   └─────────────┘       │
-│        │                  │                  │              │
-│        ▼                  ▼                  ▼              │
-│  Node operators     Development        Public datasets      │
-│  earn rewards       & maintenance      & grants             │
-│                                                              │
-└─────────────────────────────────────────────────────────────┘
-```
-
-### Pricing Model
-
-| Service | Price | Notes |
-|---------|-------|-------|
-| Storage (Basic) | 0.005 CYXWIZ/GB/month | 4 parity shards |
-| Storage (Standard) | 0.010 CYXWIZ/GB/month | 6 parity shards |
-| Storage (Premium) | 0.020 CYXWIZ/GB/month | 8 parity shards |
-| Bandwidth (Egress) | 0.001 CYXWIZ/GB | Download traffic |
-| Bandwidth (Ingress) | Free | Upload traffic |
-| API Requests | Free (first 1M/mo) | Then 0.0001 CYXWIZ/1K |
-| Public Dataset Hosting | Free | Community-funded |
-
-### Node Operator Economics
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│               Node Operator Economics                        │
-├─────────────────────────────────────────────────────────────┤
-│                                                              │
-│  Revenue Streams:                                           │
-│  ├── Storage fees (85% of user payments)                    │
-│  ├── Bandwidth fees (per GB served)                         │
-│  └── Staking rewards (for high uptime)                      │
-│                                                              │
-│  Example (100 TB node, 70% utilized):                       │
-│  ┌─────────────────────────────────────────────────────┐    │
-│  │  Storage: 70 TB × $0.01/GB × 1000 = $700/mo         │    │
-│  │  Bandwidth: 10 TB/mo × $0.001/GB × 1000 = $10/mo    │    │
-│  │  Staking: 1000 CYXWIZ staked × 5% APY = ~$4/mo      │    │
-│  │  ─────────────────────────────────────────          │    │
-│  │  Total: ~$714/mo                                    │    │
-│  │                                                     │    │
-│  │  Costs:                                             │    │
-│  │  - Electricity: ~$50/mo                             │    │
-│  │  - Internet: ~$50/mo                                │    │
-│  │  - Hardware depreciation: ~$100/mo                  │    │
-│  │  ─────────────────────────────────────────          │    │
-│  │  Profit: ~$514/mo                                   │    │
-│  └─────────────────────────────────────────────────────┘    │
-│                                                              │
-│  Requirements:                                              │
-│  ├── Minimum stake: 1000 CYXWIZ                             │
-│  ├── Minimum uptime: 95%                                    │
-│  ├── Minimum bandwidth: 100 Mbps                            │
-│  └── Minimum storage: 1 TB                                  │
 │                                                              │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -872,7 +761,7 @@ cyxcloud browse datasets/images/medical --sort downloads
 │                                                              │
 │  ♻️ Sustainability                                          │
 │  • Carbon footprint tracking                                │
-│  • Green node incentives                                    │
+│  • Green node preference in placement                       │
 │  • Efficient encoding (minimize redundancy)                 │
 │  • Cold storage tiers for archival                          │
 │                                                              │
@@ -949,8 +838,6 @@ cyxcloud browse datasets/images/medical --sort downloads
 │  Economic Sustainability:                                   │
 │  • Freemium model (free tier + paid upgrades)               │
 │  • Enterprise contracts subsidize free users                │
-│  • Token burns create deflationary pressure                 │
-│  • Storage providers compete on price                       │
 │                                                              │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -989,11 +876,10 @@ cyxcloud browse datasets/images/medical --sort downloads
 │                                                              │
 │  Phase 5: Integration (IN PROGRESS)                         │
 │  ├── CyxWiz Engine integration                              │
-│  ├── Central Server connection                              │
-│  └── Solana payments                                        │
+│  └── Central Server connection                              │
 │                                                              │
 │  Phase 6: Access Control (PLANNED)                          │
-│  ├── Wallet-based authentication                            │
+│  ├── CyxWiz account sign-in                                 │
 │  ├── Sharing and permissions                                │
 │  ├── Link sharing                                           │
 │  └── Team workspaces                                        │
@@ -1031,11 +917,10 @@ cyxcloud browse datasets/images/medical --sort downloads
 
 CyxCloud can evolve from a simple storage layer into a comprehensive data platform:
 
-1. **Storage Layer**: Distributed, erasure-coded, pay-per-use
-2. **Access Control**: Private, shared, public, paid tiers
+1. **Storage Layer**: Distributed, erasure-coded
+2. **Access Control**: Private, shared, public
 3. **CyxHub**: Community dataset library (like HuggingFace + Kaggle)
 4. **Search**: Full-text + semantic search across all public data
 5. **Moderation**: Multi-layer approach balancing privacy and safety
-6. **Economics**: Sustainable token model with node operator incentives
 
 The key differentiator from existing solutions (S3, IPFS, Filecoin) is tight integration with the CyxWiz ML training ecosystem, making it seamless to store, share, and train on datasets.

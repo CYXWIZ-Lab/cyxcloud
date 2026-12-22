@@ -1,7 +1,5 @@
 # CyxCloud System Flow & Architecture
 
-> Note: the Solana integration (the gateway and node `blockchain` build feature) was removed on 2026-11-04. Solana and on-chain parts of this document are historical.
-
 ## Overview
 
 CyxCloud uses a **hybrid architecture**:
@@ -23,8 +21,8 @@ This balances the benefits of both approaches:
 │                                                                              │
 │  ┌──────────────┐     ┌──────────────────┐     ┌──────────────────────────┐ │
 │  │   Website    │     │   Rust REST API  │     │      PostgreSQL          │ │
-│  │ (cyxwiz.com) │────▶│ (apps/api)       │────▶│   (User accounts,        │ │
-│  │              │     │                  │     │    wallet addresses)     │ │
+│  │ (cyxwiz.ai)  │────▶│ (apps/api)       │────▶│   (User accounts,        │ │
+│  │              │     │                  │     │    profiles)             │ │
 │  └──────────────┘     └──────────────────┘     └──────────────────────────┘ │
 │         │                     │                            │                 │
 │         │                     │ JWT                        │                 │
@@ -74,7 +72,6 @@ This balances the benefits of both approaches:
 User ──▶ Website ──▶ REST API ──▶ PostgreSQL
                          │
                          ├─ Create user account
-                         ├─ Generate wallet address (Solana)
                          └─ Store in users table
 ```
 
@@ -87,7 +84,6 @@ CLI/Node ──▶ REST API (apps/api)
                   ├─ Generate JWT token
                   │   {
                   │     "sub": "user_id",
-                  │     "wallet": "GwLqe8...",
                   │     "exp": 1700000000,
                   │     "permissions": ["storage:read", "storage:write"]
                   │   }
@@ -139,7 +135,6 @@ Node ──gRPC + JWT──▶ Gateway
                          │   - grpc_address
                          │   - storage_total: 100GB
                          │   - storage_used: 0
-                         │   - operator_wallet
                          │   - region, datacenter
                          └─ Return registration confirmation
 
@@ -294,44 +289,6 @@ Option B: Direct P2P lookup (for resilience)
 
 ---
 
-## Payment Flow
-
-### Storage Miner Earnings
-
-```
-Every billing period (e.g., hourly):
-
-Gateway calculates:
-    ├─ For each node:
-    │   - storage_provided (GB-hours)
-    │   - bandwidth_served (GB)
-    │   - uptime_percentage
-    │
-    ├─ Calculate CYXWIZ earnings:
-    │   earnings = base_rate * storage + bandwidth_rate * bandwidth
-    │
-    └─ Queue payment on Solana:
-        transfer(platform_wallet → node_operator_wallet, earnings)
-```
-
-### User Storage Costs
-
-```
-User uploads 100GB, selects Pro plan (40 CYXWIZ/month)
-    │
-    ▼
-Website ──▶ Create subscription in DB
-    │
-    ▼
-Monthly:
-    Charge wallet: 40 CYXWIZ
-    │
-    ├─ 90% distributed to storage nodes
-    └─ 10% platform fee
-```
-
----
-
 ## Security Considerations
 
 ### JWT Token Structure
@@ -339,7 +296,6 @@ Monthly:
 ```json
 {
   "sub": "user-uuid",
-  "wallet": "GwLqe8XZ8R4kpXvGJJ9kVpWfVb8KiL4RMxKqKn3D6W3j",
   "exp": 1700000000,
   "iat": 1699900000,
   "permissions": [
@@ -352,7 +308,7 @@ Monthly:
 
 ### Token Validation
 
-1. **REST API** (apps/api) issues tokens after password/wallet auth
+1. **REST API** (apps/api) issues tokens after password sign-in
 2. **Gateway** validates tokens for all operations
 3. **Nodes** validate tokens for P2P requests (optional, for premium features)
 
@@ -360,7 +316,7 @@ Monthly:
 
 Nodes authenticate to Gateway with:
 1. JWT from operator's account
-2. Node-specific keypair (generated on first run)
+2. Node-specific signing key (generated on first run)
 3. Signed heartbeats prevent impersonation
 
 ---
@@ -377,7 +333,6 @@ Nodes authenticate to Gateway with:
 | Upload coordination | ✅ Placement decisions | ❌ |
 | Chunk transfer | ⚡ Optional relay | ✅ Primary |
 | Replication | ⚡ Triggers | ✅ Executes |
-| Billing | ✅ | ❌ |
 
 **Key insight**: Gateway is the **control plane**, libp2p is the **data plane**.
 
@@ -393,4 +348,3 @@ Nodes authenticate to Gateway with:
 | Metadata Service | ✅ Complete | PostgreSQL + Redis |
 | CLI | 🔶 70% | Upload/download TODO |
 | libp2p Integration | 🔶 60% | Discovery works, transfer TODO |
-| Payment System | ❌ TODO | Solana integration |

@@ -1,7 +1,5 @@
 # CyxCloud: From Local to Production
 
-> Note: the Solana integration (the gateway and node `blockchain` build feature) was removed on 2026-11-04. Solana and on-chain parts of this document are historical.
-
 This document outlines the strategy and steps to take CyxCloud from local development to a production system serving real users worldwide, with budget constraints in mind.
 
 ## Current State
@@ -14,7 +12,6 @@ This document outlines the strategy and steps to take CyxCloud from local develo
 | Storage Nodes | ✅ Working | Local Docker / Binary |
 | CLI | ✅ Working | GitHub Releases |
 | Website (cyxwiz_web) | ✅ Working | localhost:3000 |
-| Blockchain Programs | ✅ Deployed | Solana Devnet |
 | PostgreSQL | ✅ Working | Local Docker |
 | Redis | ✅ Working | Local Docker |
 
@@ -22,8 +19,8 @@ This document outlines the strategy and steps to take CyxCloud from local develo
 
 1. **Download binaries** - CLI and Node software
 2. **Connect to Gateway** - Central API endpoint
-3. **Web Dashboard** - Manage files, subscriptions, nodes
-4. **Blockchain** - Pay with CYXWIZ tokens (mainnet)
+3. **Web Dashboard** - Manage files and nodes
+4. **One account** - Sign in with the CyxWiz account everywhere
 
 ---
 
@@ -42,15 +39,15 @@ CyxCloud is designed to minimize central infrastructure costs:
 │   ┌─────────────────┐                ┌─────────────────────────────┐        │
 │   │   Gateway API   │◀──────────────▶│     Storage Nodes (P2P)     │        │
 │   │   (1 server)    │                │   (Community-run nodes)     │        │
-│   └────────┬────────┘                │   - Node operators stake    │        │
-│            │                         │   - Earn CYXWIZ rewards     │        │
+│   └────────┬────────┘                │   - Owners sign in with     │        │
+│            │                         │     their CyxWiz account    │        │
 │            │                         └─────────────────────────────┘        │
 │   ┌────────┴────────┐                                                       │
-│   │  Website/API    │                ┌─────────────────────────────┐        │
-│   │  (Static + API) │                │     Solana Blockchain       │        │
-│   └────────┬────────┘                │   - Payment processing      │        │
-│            │                         │   - No hosting cost         │        │
-│   ┌────────┴────────┐                └─────────────────────────────┘        │
+│   │  Website/API    │                                                       │
+│   │  (Static + API) │                                                       │
+│   └────────┬────────┘                                                       │
+│            │                                                                │
+│   ┌────────┴────────┐                                                       │
 │   │  PostgreSQL +   │                                                       │
 │   │  Redis          │                                                       │
 │   └─────────────────┘                                                       │
@@ -58,7 +55,7 @@ CyxCloud is designed to minimize central infrastructure costs:
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Key Insight:** Storage nodes are run by community members who earn tokens. We only need to host:
+**Key Insight:** Storage nodes are run by community members. We only need to host:
 - 1 Gateway server
 - 1 Website
 - 1 PostgreSQL + Redis instance
@@ -77,7 +74,6 @@ Best for: MVP launch, testing with early adopters
 | Website | [Vercel](https://vercel.com) | Free | Next.js frontend |
 | Binaries | [GitHub Releases](https://github.com) | Free | CLI/Node downloads |
 | Domain | [Cloudflare](https://cloudflare.com) | $10/year | cyxcloud.io |
-| Blockchain | Solana | $0 | Mainnet (users pay fees) |
 
 **Total: ~$5-15/month**
 
@@ -129,7 +125,6 @@ Best for: 1000+ users, SLA requirements
    # Set environment variables:
    DATABASE_URL=<railway-postgres>
    REDIS_URL=<railway-redis>
-   SOLANA_RPC_URL=https://api.mainnet-beta.solana.com
    ```
 
 3. **Binaries on GitHub Releases (Free)**
@@ -154,18 +149,11 @@ Users
 
 **Goal:** Onboard first node operators
 
-1. **Deploy to Solana Mainnet**
-   ```bash
-   cd cyxwiz-blockchain
-   anchor deploy --provider.cluster mainnet
-   ```
-
-2. **Create Founding Node Operator Program**
-   - First 10 nodes get bonus CYXWIZ
-   - Lower staking requirement (100 CYXWIZ instead of 500)
+1. **Create Founding Node Operator Program**
+   - Personal onboarding for the first 10 node operators
    - Community Discord/Telegram
 
-3. **Monitor and Fix Issues**
+2. **Monitor and Fix Issues**
    - Set up error tracking (Sentry free tier)
    - Basic metrics (Railway built-in)
 
@@ -181,24 +169,7 @@ Users
 
 ## Step-by-Step Deployment Guide
 
-### Step 1: Prepare Blockchain for Mainnet
-
-```bash
-# 1. Get mainnet SOL for deployment
-solana config set --url https://api.mainnet-beta.solana.com
-solana balance  # Need ~3 SOL for deployment
-
-# 2. Deploy programs
-cd cyxwiz-blockchain
-anchor build
-anchor deploy --provider.cluster mainnet
-
-# 3. Update program IDs in code
-# Edit: cyx_cloud/cyxcloud-gateway/src/blockchain/client.rs
-# Edit: cyx_cloud/cyxcloud-node/src/blockchain/client.rs
-```
-
-### Step 2: Deploy Website to Vercel
+### Step 1: Deploy Website to Vercel
 
 ```bash
 # 1. Install Vercel CLI
@@ -213,10 +184,9 @@ vercel --prod
 
 # 4. Set environment variables in Vercel dashboard
 NEXT_PUBLIC_API_URL=https://api.cyxcloud.io
-NEXT_PUBLIC_SOLANA_RPC=https://api.mainnet-beta.solana.com
 ```
 
-### Step 3: Deploy Gateway to Railway
+### Step 2: Deploy Gateway to Railway
 
 1. Go to https://railway.app
 2. New Project → Deploy from GitHub
@@ -232,13 +202,12 @@ REDIS_URL=${{Redis.REDIS_URL}}
 GATEWAY_HTTP_PORT=8080
 GATEWAY_GRPC_PORT=50052
 JWT_SECRET=<generate-secure-secret>
-SOLANA_RPC_URL=https://api.mainnet-beta.solana.com
 RUST_LOG=info
 ```
 
 8. Deploy
 
-### Step 4: Configure Domain
+### Step 3: Configure Domain
 
 1. Buy domain on Cloudflare or Namecheap
 2. Add to Cloudflare (free)
@@ -249,7 +218,7 @@ RUST_LOG=info
    CNAME www              → cyxcloud.io
    ```
 
-### Step 5: Update Binaries
+### Step 4: Update Binaries
 
 Update default gateway URL in CLI:
 
@@ -266,7 +235,7 @@ git push origin v0.1.1
 # GitHub Actions will build and release
 ```
 
-### Step 6: Create Node Operator Guide
+### Step 5: Create Node Operator Guide
 
 Create `docs/NODE_OPERATOR_GUIDE.md`:
 ```markdown
@@ -276,13 +245,13 @@ Create `docs/NODE_OPERATOR_GUIDE.md`:
 - Linux/macOS/Windows machine
 - 100GB+ free storage
 - Stable internet (10+ Mbps)
-- 500 CYXWIZ tokens for staking
+- A CyxWiz account
 
 ## Quick Start
 1. Download: https://github.com/CYXWIZ-Lab/cyxcloud/releases
 2. Configure node
-3. Stake CYXWIZ
-4. Start earning!
+3. Sign in with your CyxWiz account
+4. Start the node
 ```
 
 ---
@@ -291,27 +260,11 @@ Create `docs/NODE_OPERATOR_GUIDE.md`:
 
 ### Year 1 Costs
 
-| Month | Users | Nodes | Hosting Cost | Revenue (est.) |
-|-------|-------|-------|--------------|----------------|
-| 1-3 | 10-50 | 3-5 | $0 (free tier) | $0 |
-| 4-6 | 50-200 | 10-20 | $20/month | $100-500/month |
-| 7-12 | 200-1000 | 20-50 | $50-100/month | $500-2000/month |
-
-**Revenue Sources:**
-- 10% platform fee on storage payments
-- Premium plans (more storage, faster speeds)
-- Enterprise contracts
-
-### Break-Even Analysis
-
-```
-Monthly hosting: $50
-Platform fee: 10%
-Average user pays: 10 CYXWIZ/month ($5 at $0.50/CYXWIZ)
-Platform revenue per user: $0.50/month
-
-Break-even: 50 / 0.50 = 100 paying users
-```
+| Month | Users | Nodes | Hosting Cost |
+|-------|-------|-------|--------------|
+| 1-3 | 10-50 | 3-5 | $0 (free tier) |
+| 4-6 | 50-200 | 10-20 | $20/month |
+| 7-12 | 200-1000 | 20-50 | $50-100/month |
 
 ---
 
@@ -334,21 +287,19 @@ Break-even: 50 / 0.50 = 100 paying users
 ## Checklist: Go Live
 
 ### Pre-Launch
-- [ ] Deploy blockchain programs to mainnet
 - [ ] Deploy website to Vercel
 - [ ] Deploy gateway to Railway/Fly.io
 - [ ] Configure domain and SSL
 - [ ] Update CLI with production gateway URL
 - [ ] Create v0.2.0 release with production URLs
-- [ ] Test full flow: signup → payment → upload → download
+- [ ] Test full flow: signup → upload → download
 - [ ] Set up error monitoring (Sentry)
 - [ ] Create Discord/Telegram community
 
 ### Launch Day
 - [ ] Announce on Twitter/X
-- [ ] Post on Reddit (r/cryptocurrency, r/solana, r/selfhosted)
+- [ ] Post on Reddit (r/selfhosted, r/MachineLearning)
 - [ ] Submit to Product Hunt
-- [ ] Reach out to crypto influencers
 - [ ] Monitor logs and metrics
 
 ### Post-Launch
@@ -438,9 +389,7 @@ Railway provides:
 ## Questions to Decide
 
 1. **Domain name:** cyxcloud.io? cyxwiz.cloud? other?
-2. **Mainnet timing:** Deploy now or wait for more testing?
-3. **Node operator incentives:** Founding operator bonus amount?
-4. **Marketing budget:** Any budget for ads/influencers?
+2. **Marketing budget:** Any budget for ads/influencers?
 
 ---
 
@@ -450,7 +399,6 @@ Railway provides:
 - [Vercel Docs](https://vercel.com/docs)
 - [Fly.io Docs](https://fly.io/docs)
 - [Cloudflare Docs](https://developers.cloudflare.com)
-- [Solana Mainnet Guide](https://docs.solana.com/clusters)
 
 ---
 

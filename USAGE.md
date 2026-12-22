@@ -5,15 +5,14 @@ This guide explains how to build, run, and use the CyxCloud distributed storage 
 ## Table of Contents
 
 1. [Network Architecture](#network-architecture)
-2. [Payments](#payments)
-3. [Prerequisites](#prerequisites)
-4. [Building from Source](#building-from-source)
-5. [Running Components](#running-components)
-6. [CLI Usage](#cli-usage)
-7. [Docker Deployment](#docker-deployment)
-8. [API Reference](#api-reference)
-9. [Configuration](#configuration)
-10. [Troubleshooting](#troubleshooting)
+2. [Prerequisites](#prerequisites)
+3. [Building from Source](#building-from-source)
+4. [Running Components](#running-components)
+5. [CLI Usage](#cli-usage)
+6. [Docker Deployment](#docker-deployment)
+7. [API Reference](#api-reference)
+8. [Configuration](#configuration)
+9. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -549,12 +548,6 @@ Orphaned chunks are cleaned up periodically:
 
 ---
 
-## Payments
-
-The Solana integration (on-chain subscriptions, node staking, CYXWIZ token rewards) was removed on 2026-11-04. The gateway still records node uptime, slashing events and per-epoch reward shares in its database; storage plans and node rewards move to account credits.
-
----
-
 ## Prerequisites
 
 ### Required Software
@@ -691,7 +684,7 @@ $ ./cyxcloud-node
 
 Please login with your CyxWiz account to register this node.
 
-Email: miner@example.com
+Email: user@example.com
 Password: ••••••••          ← Hidden input
 
 Logging in...
@@ -757,7 +750,6 @@ Storage is configured via the config file or command-line options:
    - CPU load percentage
    - Storage used/available
    - Online status
-5. Miner earns CYXWIZ tokens for storage provided
 
 #### Running Multiple Nodes
 
@@ -802,9 +794,8 @@ cyxcloud config init
 ```toml
 [node]
 id = "node-1"                        # Unique node identifier
-name = "my-mining-rig"               # Human-readable name
+name = "my-storage-node"             # Human-readable name
 region = "us-east"                   # Region for topology placement
-wallet_address = "CyxWiz..."         # Solana wallet for payments
 
 [storage]
 data_dir = "./data"                  # Data directory
@@ -850,7 +841,7 @@ metrics_path = "/metrics"
 ```bash
 # Node identity
 export NODE_ID=node-1                    # Unique node identifier
-export NODE_NAME="my-mining-rig"         # Human-readable name
+export NODE_NAME="my-storage-node"       # Human-readable name
 
 # Network settings
 export GRPC_HOST=0.0.0.0                 # gRPC bind address
@@ -926,24 +917,6 @@ During draining:
 3. Rebalancer transfers chunks to other nodes
 4. Once empty, node can safely shut down
 
-#### Storage Miner Earnings
-
-Operators earn CYXWIZ tokens for providing storage:
-
-```
-Every billing period (hourly):
-
-Gateway calculates:
-├── storage_provided (GB-hours)
-├── bandwidth_served (GB transferred)
-├── uptime_percentage
-
-Earnings = base_rate × storage + bandwidth_rate × bandwidth
-Payment: platform_wallet → operator_wallet
-
-Example: 100 GB × 24 hours × 0.001 CYXWIZ = 2.4 CYXWIZ/day
-```
-
 #### Monitoring
 
 ```bash
@@ -980,7 +953,6 @@ TIME OFFLINE              STATUS              CONSEQUENCE
 ─────────────────────────────────────────────────────────────────────────
   5 minutes               OFFLINE             • No new chunks assigned
                                               • Existing data still served
-                                              • No earnings during downtime
 ─────────────────────────────────────────────────────────────────────────
   4 hours                 DRAINING            • Chunks actively migrated away
                                               • Reputation score decreased
@@ -988,7 +960,6 @@ TIME OFFLINE              STATUS              CONSEQUENCE
 ─────────────────────────────────────────────────────────────────────────
   7 days                  REMOVED             • Node deleted from registry
                                               • Must re-register as new node
-                                              • Staked tokens enter cooldown
 ═══════════════════════════════════════════════════════════════════════
 ```
 
@@ -1014,17 +985,6 @@ Why quarantine? Prevents "flapping" nodes from getting data:
   • Quarantine proves the node is stable before trusting it
 ```
 
-#### Slashing Penalties
-
-Violations are recorded as slashing events. The on-chain stake penalties were removed with the Solana integration on 2026-11-04; the percentages are what each event records:
-
-| Violation | Penalty | Description |
-|-----------|---------|-------------|
-| **Extended Downtime** | 5% of stake | Offline > 24 hours without notice |
-| **Data Loss** | 10% of stake | Unable to serve chunks you're responsible for |
-| **Failed Proofs** | 15% of stake | Failed 3+ consecutive proof-of-storage |
-| **Corrupted Data** | 50% of stake | Serving invalid/corrupted data to users |
-
 #### Reputation System
 
 Nodes earn reputation based on performance (0-10,000 points):
@@ -1035,29 +995,13 @@ POSITIVE FACTORS                      NEGATIVE FACTORS
 +10  Successful proof-of-storage      -50   Failed proof-of-storage
 +5   Fast chunk retrieval (<100ms)    -100  Each downtime event
 +1   Each hour of uptime              -500  Data loss event
-+20  Perfect weekly uptime            -1000 Slashing event
++20  Perfect weekly uptime
 
 HIGH REPUTATION BENEFITS:
-  • Priority for chunk assignments (more storage = more earnings)
+  • Priority for chunk assignments
   • Higher trust score shown to users
   • Eligible for premium storage tiers
   • Lower proof-of-storage challenge frequency
-```
-
-#### Earnings
-
-| Parameter | Value |
-|-----------|-------|
-| **Payment Schedule** | Weekly |
-| **Node Share** | 85% of storage fees |
-| **Platform Fee** | 10% |
-| **Community Fund** | 5% |
-
-**Earnings Formula:**
-```
-Weekly Earnings = (GB Stored × Price per GB/month × 7/30) × 0.85
-
-Example: 100 GB × $0.02/GB/month × 7/30 × 0.85 = $0.40/week
 ```
 
 #### Best Practices
@@ -1078,8 +1022,6 @@ Example: 100 GB × $0.02/GB/month × 7/30 × 0.85 = $0.40/week
 │  HEARTBEAT           │  Every 30 seconds                            │
 │  GRACE PERIOD        │  5 minutes (before marked offline)           │
 │  RECOVERY TIME       │  5 minutes quarantine after coming back      │
-│  EARNINGS            │  85% of storage fees, paid weekly            │
-│  WORST PENALTY       │  50% stake slash for corrupted data          │
 ├─────────────────────────────────────────────────────────────────────┤
 │  LOGOUT COMMAND      │  cyxcloud-node --logout                      │
 │  CHECK HEALTH        │  curl http://localhost:9090/health           │
@@ -1190,13 +1132,13 @@ cyxcloud login --email user@example.com
 **Example:**
 ```
 $ cyxcloud login
-Email: miner@example.com
+Email: user@example.com
 Password: ••••••••
 
 * Logging in...
 
 ✓ Logged in successfully!
-Welcome, miner@example.com
+Welcome, user@example.com
 ```
 
 **Check current user:**
@@ -1208,10 +1150,9 @@ cyxcloud whoami
 ```
 User Profile
 ────────────
-Email:    miner@example.com
+Email:    user@example.com
 Username: john_doe
 User ID:  550e8400-e29b-41d4-a716-446655440000
-Wallet:   (not linked)
 
 Storage
 ───────

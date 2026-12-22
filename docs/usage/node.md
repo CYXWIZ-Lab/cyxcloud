@@ -9,7 +9,7 @@ TOFIX176 P3.
 ## Five commands
 
 ```
-cyxcloud login --server HOST          # sign in once; the node earns for this account
+cyxcloud login --server HOST          # sign in once; the node runs for this account
 cyxcloud node init                    # where, how much, which name
 cyxcloud node start                   # run in the background
 cyxcloud node status                  # what it is doing
@@ -47,7 +47,7 @@ It refuses an offer larger than the disk's free space. It writes:
 | `~/.cyxcloud/node/config.toml` | the daemon's configuration |
 | `~/.cyxcloud/node/key` | Ed25519 key; the node id is derived from it (owner-only) |
 | `~/.cyxcloud/node/access_secret` | what the server presents on shard traffic (owner-only) |
-| `~/.cyxcloud/node_credentials.json` | the account the node earns for (owner-only); another account's leftover file is replaced |
+| `~/.cyxcloud/node_credentials.json` | the account the node runs for (owner-only); another account's leftover file is replaced |
 
 Owner-only means mode 600 on Linux and macOS, and on Windows an ACL with
 inheritance removed: the user, SYSTEM and Administrators only (the same rule
@@ -127,7 +127,7 @@ other machines, to run as administrator.
 ## Not there yet (TOFIX177 slice 2)
 
 - `cyxcloud node upgrade` (signed releases, TOFIX175).
-- Reputation, audits and earnings in `node status` (TOFIX176 P4, P8).
+- Reputation and audits in `node status` (TOFIX176 P4, P8).
 - The API still takes the machine's owner from the request body, and several
   of its machine routes need no sign-in (TOFIX183); the node already sends
   its account sign-in when it registers.

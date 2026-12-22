@@ -1,7 +1,5 @@
 # CyxCloud Production Readiness Assessment
 
-> Note: the Solana integration (the gateway and node `blockchain` build feature) was removed on 2026-11-04. Solana and on-chain parts of this document are historical.
-
 **Date:** 2025-12-31
 
 ## Ready (Core Features Working)
@@ -25,8 +23,6 @@
 |---------|--------|-------|
 | TLS/HTTPS | ❌ Missing | Currently HTTP only |
 | Rate limiting | ❌ Missing | No request throttling |
-| Blockchain payments | ⚠️ Devnet only | Not mainnet ready |
-| Node payment settlement | ⚠️ Partial | Epoch tracking works, payouts need mainnet |
 | Multi-tenant isolation | ⚠️ Basic | User ID tracked but no strict isolation |
 | Monitoring/alerting | ⚠️ Basic | Prometheus metrics exposed, no alerting |
 | Backup/recovery | ❌ Missing | No automated backups |
@@ -50,37 +46,31 @@
 - [ ] Create StatefulSet for storage nodes
 - [ ] Helm chart for easy deployment
 
-### 3. Blockchain Mainnet (Medium Priority)
-- [ ] Deploy smart contracts to Solana Mainnet
-- [ ] Update gateway configuration for mainnet RPC
-- [ ] Test payment flow with real SOL
-- [ ] Implement payment verification
-
-### 4. Monitoring Stack (Medium Priority)
+### 3. Monitoring Stack (Medium Priority)
 - [ ] Set up Prometheus for metrics collection
 - [ ] Configure Grafana dashboards
 - [ ] Set up alerting rules (node down, storage full, etc.)
 - [ ] Log aggregation (Loki or ELK)
 
-### 5. Backup Strategy (Medium Priority)
+### 4. Backup Strategy (Medium Priority)
 - [ ] Automated PostgreSQL backups (pg_dump or WAL archiving)
 - [ ] Redis persistence configuration
 - [ ] Backup verification and restore testing
 - [ ] Off-site backup storage
 
-### 6. Security Hardening (High Priority)
+### 5. Security Hardening (High Priority)
 - [ ] Rate limiting on API endpoints
 - [ ] Request size limits
 - [ ] Input validation audit
 - [ ] Security headers (CORS, CSP, etc.)
 - [ ] API key rotation mechanism
 
-### 7. Multi-tenant Isolation (Low Priority)
+### 6. Multi-tenant Isolation (Low Priority)
 - [ ] Per-user storage quotas
 - [ ] Bucket-level access control
 - [ ] User isolation in chunk placement
 
-### 8. High Availability (Low Priority)
+### 7. High Availability (Low Priority)
 - [ ] Multiple gateway instances behind load balancer
 - [ ] PostgreSQL replication (primary/replica)
 - [ ] Redis Sentinel or Cluster mode
@@ -107,12 +97,12 @@
             │                │                │
             └────────────────┼────────────────┘
                              │
-        ┌────────────────────┼────────────────────┐
-        │                    │                    │
-┌───────▼───────┐    ┌───────▼───────┐    ┌───────▼───────┐
-│  PostgreSQL   │    │     Redis     │    │    Solana     │
-│   (Primary)   │    │   (Cluster)   │    │   (Mainnet)   │
-└───────┬───────┘    └───────────────┘    └───────────────┘
+        ┌────────────────────┴────────────────────┐
+        │                                         │
+┌───────▼───────┐                         ┌───────▼───────┐
+│  PostgreSQL   │                         │     Redis     │
+│   (Primary)   │                         │   (Cluster)   │
+└───────┬───────┘                         └───────────────┘
         │
 ┌───────▼───────┐
 │  PostgreSQL   │
@@ -132,8 +122,7 @@ Storage Nodes (Globally Distributed):
 |-------|-------|----------|
 | Phase 1 | TLS + Security Hardening | 1-2 weeks |
 | Phase 2 | Kubernetes + Monitoring | 2-3 weeks |
-| Phase 3 | Mainnet Blockchain | 1-2 weeks |
-| Phase 4 | HA + Backup | 2-3 weeks |
-| Phase 5 | Testing + Hardening | 2-4 weeks |
+| Phase 3 | HA + Backup | 2-3 weeks |
+| Phase 4 | Testing + Hardening | 2-4 weeks |
 
-**Total estimated time to production: 8-14 weeks**
+**Total estimated time to production: 7-12 weeks**

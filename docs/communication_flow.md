@@ -1,7 +1,5 @@
 # CyxCloud Communication Flow
 
-> Note: the Solana integration (the gateway and node `blockchain` build feature) was removed on 2026-11-04. Solana and on-chain parts of this document are historical.
-
 Comprehensive documentation of all system communication in the CyxCloud distributed storage platform.
 
 ---
@@ -20,9 +18,8 @@ Comprehensive documentation of all system communication in the CyxCloud distribu
 10. [Core Algorithms](#10-core-algorithms)
 11. [Database Schema](#11-database-schema)
 12. [Storage Reservation System](#12-storage-reservation-system)
-13. [Blockchain Integration](#13-blockchain-integration)
-14. [Docker Deployment](#14-docker-deployment)
-15. [Security Considerations](#15-security-considerations)
+13. [Docker Deployment](#13-docker-deployment)
+14. [Security Considerations](#14-security-considerations)
 
 ---
 
@@ -35,14 +32,7 @@ Comprehensive documentation of all system communication in the CyxCloud distribu
 │                           CyxCloud Distributed Storage Platform                      │
 └─────────────────────────────────────────────────────────────────────────────────────┘
 
-                                    ┌──────────────────┐
-                                    │   Solana RPC     │
-                                    │   (Blockchain)   │
-                                    │   Port: 443      │
-                                    └────────┬─────────┘
-                                             │ HTTPS
-                                             │
-┌─────────────────┐                 ┌────────┴─────────┐                 ┌─────────────────┐
+┌─────────────────┐                 ┌──────────────────┐                 ┌─────────────────┐
 │    Website      │ ◄───────────── │                  │ ───────────────►│   PostgreSQL    │
 │  (Frontend)     │     HTTP/WS    │     GATEWAY      │      TCP        │   Port: 5432    │
 │                 │     8080       │                  │                 │   (Metadata)    │
@@ -126,7 +116,6 @@ External Services:
 | **CyxWiz API** | 3002 | HTTP | Inbound | User auth, machine registry |
 | **PostgreSQL** | 5432 | TCP | Internal | Metadata storage |
 | **Redis** | 6379 | TCP | Internal | Caching, sessions |
-| **Solana RPC** | 443 | HTTPS | Outbound | Blockchain operations |
 
 ### 2.2 Docker Port Mappings
 
@@ -200,7 +189,7 @@ The Gateway is the central coordinator of the CyxCloud network. It provides:
 - **S3-compatible REST API** for file operations
 - **gRPC services** for storage node communication
 - **WebSocket** for real-time events
-- **Authentication** via JWT tokens and wallet signatures
+- **Authentication** via JWT tokens (CyxWiz sign-in tokens, API keys, node tokens)
 
 ### 3.2 Source Files
 
@@ -223,9 +212,6 @@ GET  /health              → Health check ("OK")
 GET  /version             → Version string
 
 # Authentication API (/api/v1/auth)
-POST /api/v1/auth/challenge         → Get signing challenge
-POST /api/v1/auth/wallet            → Wallet-based login
-POST /api/v1/auth/refresh           → Refresh access token
 POST /api/v1/auth/api-keys          → Create API key
 GET  /api/v1/auth/api-keys          → List API keys
 DELETE /api/v1/auth/api-keys/:id    → Revoke API key
@@ -276,9 +262,6 @@ OPTIONS:
     --redis-url <URL>        Redis connection URL
     --memory-only            Force in-memory storage
     --grpc-auth              Enable gRPC authentication
-    --solana-rpc-url <URL>   Solana RPC endpoint (blockchain feature)
-    --keypair-path <PATH>    Gateway authority keypair
-    --enable-blockchain      Enable blockchain integration
 ```
 
 ### 3.6 Environment Variables
@@ -289,7 +272,6 @@ OPTIONS:
 | `REDIS_URL` | Redis connection string | None |
 | `JWT_SECRET` | Secret for JWT signing | Required |
 | `RUST_LOG` | Logging level | `info` |
-| `SOLANA_RPC_URL` | Solana RPC endpoint | `https://api.devnet.solana.com` |
 
 ### 3.7 Outbound Connections
 
@@ -298,7 +280,6 @@ OPTIONS:
 | PostgreSQL | 5432 | TCP | Metadata queries/updates |
 | Redis | 6379 | TCP | Caching, session storage |
 | Storage Nodes | 50051 | gRPC | Chunk store/retrieve |
-| Solana RPC | 443 | HTTPS | Blockchain operations |
 
 ---
 
@@ -538,7 +519,6 @@ Downtime Timeline & Consequences
  5 min       │ Node marked "OFFLINE"
              │ • No new chunks assigned
              │ • Existing data still served if node comes back
-             │ • No earnings during offline period
 ─────────────┼─────────────────────────────────────────────────────────
  4 hours     │ Node enters "DRAINING" mode
              │ • Chunks actively migrated to other nodes
@@ -548,27 +528,8 @@ Downtime Timeline & Consequences
  7 days      │ Node "REMOVED" from network
              │ • All chunk assignments transferred
              │ • Must re-register as new node
-             │ • Staked tokens enter unstake cooldown
 ═══════════════════════════════════════════════════════════════════════
 ```
-
-#### Staking & Slashing (Blockchain-Enabled)
-
-When blockchain integration is enabled, node operators must stake tokens:
-
-| Parameter | Value | Description |
-|-----------|-------|-------------|
-| Minimum Stake | 500 CYXWIZ | Required to operate a node |
-| Unstake Lockup | 7 days | Cooldown period to withdraw stake |
-
-**Slashing Penalties** (% of staked tokens):
-
-| Violation | Penalty | Description |
-|-----------|---------|-------------|
-| Extended Downtime | 5% | Offline > 24 hours without notice |
-| Data Loss | 10% | Unable to serve chunks you're responsible for |
-| Failed Proofs | 15% | Failed 3+ consecutive proof-of-storage challenges |
-| Corrupted Data | 50% | Serving invalid/corrupted data to users |
 
 #### Reputation System
 
@@ -583,28 +544,14 @@ Positive Factors:                    Negative Factors:
 +10  Successful proof-of-storage     -50  Failed proof-of-storage
 +5   Fast chunk retrieval (<100ms)   -100 Downtime event
 +1   Each hour of uptime             -500 Data loss event
-+20  Perfect weekly uptime           -1000 Slashing event
++20  Perfect weekly uptime
 
 Benefits of High Reputation:
-• Priority for chunk assignments (more storage = more earnings)
+• Priority for chunk assignments
 • Higher trust score shown to users
 • Eligible for premium storage tiers
 • Lower proof-of-storage challenge frequency
 ═══════════════════════════════════════════════════════════════════════
-```
-
-#### Earnings & Payments
-
-| Parameter | Value | Description |
-|-----------|-------|-------------|
-| Payment Epoch | Weekly | Earnings distributed every 7 days |
-| Node Share | 85% | Of storage fees for chunks you store |
-| Platform Fee | 10% | Goes to CyxCloud platform |
-| Community Fund | 5% | For network development |
-
-**Earnings Calculation:**
-```
-Weekly Earnings = (Chunks Stored × Chunk Size × Price per GB/month × 7/30) × 0.85
 ```
 
 #### Best Practices for Node Operators
@@ -623,9 +570,6 @@ Weekly Earnings = (Chunks Stored × Chunk Size × Price per GB/month × 7/30) ×
 │                    NODE OPERATOR QUICK REFERENCE                    │
 ├─────────────────────────────────────────────────────────────────────┤
 │  STAY ONLINE        │  Heartbeat every 30s, max 5min downtime      │
-│  STAKE REQUIRED     │  500 CYXWIZ minimum                          │
-│  EARNINGS           │  85% of storage fees, paid weekly            │
-│  WORST PENALTY      │  50% stake slash for corrupted data          │
 │  RECOVERY TIME      │  5 min quarantine after coming back online   │
 │  LOGOUT COMMAND     │  cyxcloud-node --logout                      │
 │  CHECK STATUS       │  curl http://localhost:9090/health           │
@@ -640,7 +584,7 @@ Weekly Earnings = (Chunks Stored × Chunk Size × Price per GB/month × 7/30) ×
 
 The CLI (`cyxcloud-cli`) provides command-line access to CyxCloud storage:
 
-- User authentication (wallet-based)
+- User sign-in (CyxWiz account)
 - File upload/download
 - Bucket management
 - Storage info
@@ -692,7 +636,6 @@ url = "http://localhost:8080"
 [auth]
 access_token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
 refresh_token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-wallet_address = "5xK4gM..."
 expires_at = "2024-12-29T00:00:00Z"
 
 [defaults]
@@ -703,25 +646,22 @@ bucket = "default"
 
 ```
 ┌─────────────┐                    ┌─────────────┐
-│     CLI     │                    │   Gateway   │
+│     CLI     │                    │ API/Gateway │
 └──────┬──────┘                    └──────┬──────┘
        │                                  │
-       │  POST /api/v1/auth/challenge     │
+       │  POST /api/auth/login            │
+       │  { email, password }             │
+       │  (to the CyxWiz API)             │
        ├─────────────────────────────────►│
        │                                  │
        │◄─────────────────────────────────┤
-       │  { challenge: "...", nonce: ... }│
+       │  { token, user }                 │
        │                                  │
-       │  [User signs with wallet]        │
+       │  [Store token in credentials]    │
        │                                  │
-       │  POST /api/v1/auth/wallet        │
-       │  { wallet_address, signature }   │
+       │  Authorization: Bearer <token>   │
+       │  (every gateway request)         │
        ├─────────────────────────────────►│
-       │                                  │
-       │◄─────────────────────────────────┤
-       │  { access_token, refresh_token } │
-       │                                  │
-       │  [Store tokens in config.toml]   │
        │                                  │
 ```
 
@@ -735,8 +675,7 @@ The CyxWiz API is the authentication and user management service. It provides:
 
 - User registration and login
 - Machine (storage node) registration
-- Wallet address management
-- User profile and subscription data
+- User profile data
 
 ### 6.2 Connection Details
 
@@ -762,10 +701,6 @@ PUT  /api/users/me            → Update user profile
 POST /api/machines/register   → Register storage node
 GET  /api/machines            → List user's machines
 DELETE /api/machines/:id      → Unregister machine
-
-# Wallet
-GET  /api/wallets/me          → Get user's wallet info
-POST /api/wallets/verify      → Verify wallet ownership
 ```
 
 ### 6.4 Integration Points
@@ -777,7 +712,6 @@ POST /api/wallets/verify      → Verify wallet ownership
 
 **Gateway → CyxWiz API:**
 - Shared JWT_SECRET for token validation
-- User lookup for storage quota checks
 
 ---
 
@@ -843,17 +777,18 @@ pending → in_progress → completed
 
 ### 8.1 Overview
 
-CyxCloud uses a dual-authentication system:
+CyxCloud authenticates every request with a JWT:
 
-1. **Wallet-based auth** (primary): Solana Ed25519 signatures
-2. **JWT tokens**: For session management
+1. **CyxWiz sign-in tokens** (users): issued by the CyxWiz API on email/password
+   sign-in (issuer `cyxwiz-api`, shared `JWT_SECRET`), accepted by the gateway
+2. **Tokens the gateway issues**: API keys (made with a sign-in token) and node
+   tokens
 
 ### 8.2 Token Types
 
 | Token Type | Lifetime | Purpose | Claim `typ` |
 |------------|----------|---------|-------------|
 | **Access Token** | 1 hour | API calls | `access` |
-| **Refresh Token** | 7 days | Token renewal | `refresh` |
 | **Node Token** | 24 hours | Storage node auth | `node` |
 | **API Key** | 365 days | Programmatic access | `api_key` |
 
@@ -862,74 +797,10 @@ CyxCloud uses a dual-authentication system:
 ```json
 {
   "sub": "user-uuid-here",
-  "wallet": "5xK4gM...",
   "typ": "access",
   "iat": 1703808000,
   "exp": 1703811600,
   "jti": "unique-token-id"
-}
-```
-
-### 8.4 Challenge-Response Flow
-
-```
-┌──────────────┐                    ┌──────────────┐
-│    Client    │                    │   Gateway    │
-└──────┬───────┘                    └──────┬───────┘
-       │                                   │
-       │  1. POST /auth/challenge          │
-       │     { wallet_address }            │
-       ├──────────────────────────────────►│
-       │                                   │
-       │◄──────────────────────────────────┤
-       │  2. { challenge, nonce, expires } │
-       │     "CyxCloud Auth\nWallet: ...\n"│
-       │     "Nonce: abc123\nTime: ..."    │
-       │                                   │
-       │  [Client signs message with       │
-       │   wallet private key]             │
-       │                                   │
-       │  3. POST /auth/wallet             │
-       │     { wallet_address, signature,  │
-       │       challenge, nonce }          │
-       ├──────────────────────────────────►│
-       │                                   │
-       │  4. Gateway verifies:             │
-       │     - Nonce not used before       │
-       │     - Challenge not expired       │
-       │     - Ed25519 signature valid     │
-       │                                   │
-       │◄──────────────────────────────────┤
-       │  5. { access_token, refresh_token │
-       │       expires_in: 3600 }          │
-       │                                   │
-```
-
-### 8.5 Signature Verification
-
-```rust
-// Solana Ed25519 signature verification
-fn verify_signature(
-    wallet_address: &str,  // Base58 public key
-    message: &str,         // Challenge message
-    signature: &str,       // Base58 signature
-) -> bool {
-    let pubkey = Pubkey::from_str(wallet_address)?;
-    let sig = Signature::from_str(signature)?;
-    sig.verify(pubkey.as_ref(), message.as_bytes())
-}
-```
-
-### 8.6 Token Refresh
-
-```
-POST /api/v1/auth/refresh
-Authorization: Bearer <refresh_token>
-
-Response:
-{
-  "access_token": "new-access-token",
-  "expires_in": 3600
 }
 ```
 
@@ -941,34 +812,26 @@ Response:
 
 ```
 ┌─────────────┐           ┌─────────────┐           ┌─────────────┐
-│   Browser   │           │   Gateway   │           │  PostgreSQL │
-│   /Website  │           │   (:8080)   │           │   (:5432)   │
+│   Browser   │           │  CyxWiz API │           │   Gateway   │
+│   /Website  │           │   (:3002)   │           │   (:8080)   │
 └──────┬──────┘           └──────┬──────┘           └──────┬──────┘
        │                         │                         │
-       │ 1. GET /auth/challenge  │                         │
-       │    {wallet_address}     │                         │
+       │ 1. POST /api/auth/login │                         │
+       │    {email, password}    │                         │
        ├────────────────────────►│                         │
        │                         │                         │
        │◄────────────────────────┤                         │
-       │ 2. {challenge, nonce}   │                         │
+       │ 2. {token, user}        │                         │
        │                         │                         │
-       │ [Sign with wallet]      │                         │
+       │ 3. Request with         │                         │
+       │    Bearer <token>       │                         │
+       ├──────────────────────────────────────────────────►│
        │                         │                         │
-       │ 3. POST /auth/wallet    │                         │
-       │    {signature, ...}     │                         │
-       ├────────────────────────►│                         │
-       │                         │                         │
-       │                         │ 4. Verify signature     │
-       │                         │    (Ed25519)            │
-       │                         │                         │
-       │                         │ 5. Lookup/create user   │
-       │                         ├────────────────────────►│
-       │                         │◄────────────────────────┤
-       │                         │    {user record}        │
-       │                         │                         │
-       │◄────────────────────────┤                         │
-       │ 6. {access_token,       │                         │
-       │     refresh_token}      │                         │
+       │                         │  4. Verify the token    │
+       │                         │     (shared secret,     │
+       │                         │     issuer cyxwiz-api); │
+       │                         │     the account id maps │
+       │                         │     to one user id      │
        │                         │                         │
 ```
 
@@ -1259,10 +1122,10 @@ Client-side AES-256-GCM encryption:
 │    users     │         │   buckets    │         │    nodes     │
 ├──────────────┤         ├──────────────┤         ├──────────────┤
 │ id (PK)      │◄───────┐│ id (PK)      │    ┌───►│ id (PK)      │
-│ wallet_addr  │        ││ name         │    │    │ peer_id      │
-│ email        │        ││ owner_id(FK)─┼────┘    │ grpc_address │
-│ username     │        │└──────────────┘         │ storage_total│
-│ storage_quota│        │                         │ storage_used │
+│ email        │        ││ name         │    │    │ peer_id      │
+│ username     │        ││ owner_id(FK)─┼────┘    │ grpc_address │
+│ storage_quota│        │└──────────────┘         │ storage_total│
+│ storage_used │        │                         │ storage_used │
 │ storage_used │        │                         │ storage_resv │
 │ status       │        │                         │ status       │
 │ created_at   │        │                         │ last_heartbeat
@@ -1333,7 +1196,7 @@ Client-side AES-256-GCM encryption:
 
 | Table | Purpose | Key Fields |
 |-------|---------|------------|
-| `users` | User accounts | wallet_address, storage_quota |
+| `users` | User accounts | email, username, storage_quota |
 | `buckets` | S3-compatible buckets | name, owner_id |
 | `files` | File metadata | path, content_hash, chunk_count |
 | `chunks` | Chunk metadata | chunk_id (Blake3), file_id, shard_index |
@@ -1439,65 +1302,9 @@ GROUP BY n.id;
 
 ---
 
-## 13. Blockchain Integration
+## 13. Docker Deployment
 
-### 13.1 Overview
-
-CyxCloud uses the Solana blockchain for:
-
-- **Payment processing**: Token transfers for storage payments
-- **User verification**: Wallet address validation
-- **Future**: Payment escrow, node staking, reputation
-
-### 13.2 Configuration
-
-```rust
-// Enable with cargo feature: blockchain
-
-#[cfg(feature = "blockchain")]
-struct BlockchainConfig {
-    solana_rpc_url: String,  // Default: https://api.devnet.solana.com
-    keypair_path: Option<String>,
-    enable_blockchain: bool,
-}
-```
-
-### 13.3 Environment Variables
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `SOLANA_RPC_URL` | Solana RPC endpoint | `https://api.devnet.solana.com` |
-| `GATEWAY_KEYPAIR_PATH` | Authority keypair file | None |
-
-### 13.4 Wallet Verification Flow
-
-```
-1. User provides Solana wallet address (Base58 public key)
-2. Gateway generates challenge message
-3. User signs message with wallet private key
-4. Gateway verifies Ed25519 signature
-5. User authenticated by wallet ownership
-```
-
-### 13.5 Future: Payment Escrow
-
-```
-[Planned - Not Yet Implemented]
-
-1. User creates storage reservation
-2. Payment locked in escrow smart contract
-3. Storage nodes store data
-4. On successful storage proof:
-   - 90% released to storage nodes
-   - 10% to platform (CyxCloud)
-5. On failure: Refund to user
-```
-
----
-
-## 14. Docker Deployment
-
-### 14.1 Docker Compose Overview
+### 13.1 Docker Compose Overview
 
 The `docker-compose.yml` defines the complete CyxCloud stack:
 
@@ -1513,7 +1320,7 @@ services:
   rebalancer     # Background repair service
 ```
 
-### 14.2 Build Commands
+### 13.2 Build Commands
 
 ```bash
 # Build all services
@@ -1529,7 +1336,7 @@ docker compose build --no-cache gateway
 docker builder prune -f
 ```
 
-### 14.3 Run Commands
+### 13.3 Run Commands
 
 ```bash
 # Start all services
@@ -1551,7 +1358,7 @@ docker compose down
 docker compose down -v
 ```
 
-### 14.4 View Logs
+### 13.4 View Logs
 
 ```bash
 # All services
@@ -1564,7 +1371,7 @@ docker compose logs -f gateway
 docker compose logs --tail=100 gateway
 ```
 
-### 14.5 Service Health Checks
+### 13.5 Service Health Checks
 
 ```bash
 # Check service status
@@ -1583,7 +1390,7 @@ docker compose exec postgres pg_isready -U cyxcloud
 docker compose exec redis redis-cli ping
 ```
 
-### 14.6 Database Access
+### 13.6 Database Access
 
 ```bash
 # Connect to PostgreSQL
@@ -1595,7 +1402,7 @@ SELECT * FROM files ORDER BY created_at DESC LIMIT 10;
 SELECT * FROM chunk_replication_status WHERE health_status != 'healthy';
 ```
 
-### 14.7 Volume Management
+### 13.7 Volume Management
 
 ```bash
 # List volumes
@@ -1609,7 +1416,7 @@ docker run --rm -v cyx_cloud_postgres-data:/data -v $(pwd):/backup \
     alpine tar cvf /backup/postgres-backup.tar /data
 ```
 
-### 14.8 Dockerfile Reference
+### 13.8 Dockerfile Reference
 
 **Dockerfile.gateway.build:**
 ```dockerfile
@@ -1641,9 +1448,9 @@ CMD ["cyxcloud-node"]
 
 ---
 
-## 15. Security Considerations
+## 14. Security Considerations
 
-### 15.1 Transport Layer Security
+### 14.1 Transport Layer Security
 
 | Connection | Protocol | TLS Required |
 |------------|----------|--------------|
@@ -1652,7 +1459,7 @@ CMD ["cyxcloud-node"]
 | Internal services | Plain TCP | Docker network only |
 | WebSocket | WSS | Production: Yes |
 
-### 15.2 Authentication Security
+### 14.2 Authentication Security
 
 - **JWT Secret**: Shared between Gateway and CyxWiz API
   - Must be cryptographically random (32+ bytes)
@@ -1660,9 +1467,8 @@ CMD ["cyxcloud-node"]
   - Rotate periodically
 
 - **Token Blacklist**: Logout invalidates tokens via Redis
-- **Nonce Management**: Challenge nonces are single-use
 
-### 15.3 Node Authentication
+### 14.3 Node Authentication
 
 ```
 1. Node authenticates with CyxWiz API (email/password)
@@ -1672,7 +1478,7 @@ CMD ["cyxcloud-node"]
 5. Node receives node-specific token (24h lifetime)
 ```
 
-### 15.4 Data Security
+### 14.4 Data Security
 
 | Feature | Status | Description |
 |---------|--------|-------------|
@@ -1681,32 +1487,29 @@ CMD ["cyxcloud-node"]
 | Content integrity | Always | Blake3 hash verification |
 | Erasure coding | Always | Reed-Solomon 10+4 |
 
-### 15.5 Rate Limiting
+### 14.5 Rate Limiting
 
 Recommended limits (to be implemented):
 
 | Endpoint | Limit |
 |----------|-------|
-| `/auth/challenge` | 10/min per IP |
-| `/auth/wallet` | 5/min per wallet |
+| `/auth/api-keys` | 5/min per IP |
 | `/s3/*` (uploads) | Based on quota |
 | `/ws` connections | 10 per user |
 
-### 15.6 Input Validation
+### 14.6 Input Validation
 
-- **Wallet addresses**: Validate Base58, 32-44 characters
 - **Bucket names**: Alphanumeric, 3-63 characters
 - **Object keys**: Max 1024 characters, no path traversal
 - **File sizes**: Enforce user quotas
 
-### 15.7 Secrets Management
+### 14.7 Secrets Management
 
 **Required secrets:**
 ```
 JWT_SECRET              # JWT signing key
 POSTGRES_PASSWORD       # Database password
 CYXWIZ_PASSWORD         # Node auth password (per node)
-GATEWAY_KEYPAIR_PATH    # Solana keypair (if blockchain enabled)
 ```
 
 **Best practices:**
@@ -1715,7 +1518,7 @@ GATEWAY_KEYPAIR_PATH    # Solana keypair (if blockchain enabled)
 3. Rotate secrets periodically
 4. Monitor for leaked credentials
 
-### 15.8 Network Security
+### 14.8 Network Security
 
 **Docker network isolation:**
 ```yaml
@@ -1781,7 +1584,6 @@ docker compose build --no-cache gateway && docker compose up -d --force-recreate
 DATABASE_URL=postgres://user:pass@postgres:5432/cyxcloud
 REDIS_URL=redis://redis:6379
 JWT_SECRET=your-secret-here
-SOLANA_RPC_URL=https://api.devnet.solana.com
 
 # Storage Node
 NODE_ID=node-1

@@ -1,7 +1,5 @@
 # CyxCloud Technical Architecture
 
-> Note: the Solana integration (the gateway and node `blockchain` build feature) was removed on 2026-11-04. Solana and on-chain parts of this document are historical.
-
 This document provides a complete technical specification of the CyxCloud distributed storage platform, including all APIs, protocols, data flows, and component designs.
 
 ## Table of Contents
@@ -19,10 +17,9 @@ This document provides a complete technical specification of the CyxCloud distri
 7. [Storage Architecture](#storage-architecture)
 8. [Network Architecture](#network-architecture)
 9. [Security Architecture](#security-architecture)
-10. [Token Economics & Payments](#token-economics--payments)
-11. [CyxHub Architecture](#cyxhub-architecture)
-12. [Error Handling](#error-handling)
-13. [Configuration Reference](#configuration-reference)
+10. [CyxHub Architecture](#cyxhub-architecture)
+11. [Error Handling](#error-handling)
+12. [Configuration Reference](#configuration-reference)
 
 ---
 
@@ -44,19 +41,19 @@ CyxCloud is a distributed storage platform that integrates with the CyxWiz ecosy
 |  +--------+---------+     +--------+---------+     +--------+---------+        |
 |           |                        |                        |                  |
 |           |   Login/Signup         |   S3 API               |   S3 API        |
-|           |   Wallet               |   gRPC                 |   gRPC          |
+|           |                        |   gRPC                 |   gRPC          |
 |           v                        v                        v                  |
 |  +----------------------------+    |    +----------------------------+        |
 |  |      User Account          |    |    |      CLI Tool              |        |
-|  |      CYXWIZ Wallet         |    |    |      (cyxcloud)            |        |
-|  |      Storage Plans         |    |    +----------------------------+        |
+|  |      (CyxWiz sign-in)      |    |    |      (cyxcloud)            |        |
+|  |                            |    |    +----------------------------+        |
 |  +----------------------------+    |                                           |
 |                                    v                                           |
 |  +----------------------------------------------------------------------+     |
 |  |                         Storage Layer                                  |     |
 |  |  +----------------+  +----------------+  +----------------+           |     |
 |  |  | Storage Node 1 |  | Storage Node 2 |  | Storage Node N |           |     |
-|  |  | (Miner)        |  | (Miner)        |  | (Volunteer)    |           |     |
+|  |  | (Community)    |  | (Community)    |  | (Enterprise)   |           |     |
 |  |  +----------------+  +----------------+  +----------------+           |     |
 |  +----------------------------------------------------------------------+     |
 |                                    |                                           |
@@ -68,14 +65,6 @@ CyxCloud is a distributed storage platform that integrates with the CyxWiz ecosy
 |  |  |  (Metadata)    |  |    (Cache)     |  |   (Search)     |           |     |
 |  |  +----------------+  +----------------+  +----------------+           |     |
 |  +----------------------------------------------------------------------+     |
-|                                    |                                           |
-|  +----------------------------------------------------------------------+     |
-|  |                         Blockchain Layer                               |     |
-|  |  +----------------------------+  +----------------------------+       |     |
-|  |  |        Solana              |  |     CYXWIZ Token           |       |     |
-|  |  |   (Payments/Escrow)        |  |    (SPL Token)             |       |     |
-|  |  +----------------------------+  +----------------------------+       |     |
-|  +----------------------------------------------------------------------+     |
 |                                                                                |
 +------------------------------------------------------------------------------+
 ```
@@ -84,7 +73,7 @@ CyxCloud is a distributed storage platform that integrates with the CyxWiz ecosy
 
 1. **Gateway as Central Server**: The Gateway is the single entry point for all client requests
 2. **Distributed Storage**: Data is distributed across multiple nodes using erasure coding
-3. **Token-Based Payments**: CYXWIZ tokens for storage fees and miner rewards
+3. **One Account**: users and storage node owners sign in with their CyxWiz account; there is no cryptocurrency token, wallet or on-chain payment
 4. **Private by Default**: User data is encrypted and private unless explicitly shared
 5. **Hybrid Networking**: gRPC for data transfer, libp2p for peer discovery. *(2026-11-04: the libp2p discovery was never wired in and has been removed; nodes find each other through the gateway's registry. The libp2p parts of this design document are history. Current state: docs/usage/architecture.md.)*
 
@@ -129,8 +118,8 @@ The Gateway is the core orchestrator that handles all client requests.
 |  |  | Coordinator    |  | Service        |  | Service        |           |     |
 |  |  +----------------+  +----------------+  +----------------+           |     |
 |  |  +----------------+  +----------------+  +----------------+           |     |
-|  |  | Erasure        |  | Node           |  | Payment        |           |     |
-|  |  | Encoder        |  | Selector       |  | Processor      |           |     |
+|  |  | Erasure        |  | Node           |  | Node           |           |     |
+|  |  | Encoder        |  | Selector       |  | Monitor        |           |     |
 |  |  +----------------+  +----------------+  +----------------+           |     |
 |  +----------------------------------------------------------------------+     |
 |                                                                                |
@@ -143,7 +132,6 @@ The Gateway is the core orchestrator that handles all client requests.
 - Coordinate chunk distribution to storage nodes
 - Maintain metadata in PostgreSQL
 - Stream real-time events via WebSocket
-- Process CYXWIZ token payments
 
 ### Storage Node
 
@@ -177,11 +165,10 @@ Storage nodes store and serve chunks of data.
 
 **Node Types:**
 
-| Type | Description | Payment | Requirements |
-|------|-------------|---------|--------------|
-| **Miner** | Commercial storage provider | Earns CYXWIZ tokens | Stake required, SLA |
-| **Volunteer** | Free storage contributor | Reputation points | No stake, best effort |
-| **Enterprise** | Dedicated private nodes | Fixed contract | Private network |
+| Type | Description | Requirements |
+|------|-------------|--------------|
+| **Community** | Storage contributed by a CyxWiz account owner | Sign-in with the owner's account, best effort |
+| **Enterprise** | Dedicated private nodes | Private network |
 
 ---
 
@@ -189,7 +176,7 @@ Storage nodes store and serve chunks of data.
 
 ### CyxWiz Website Integration
 
-The CyxWiz website (cyxwiz.com) serves as the primary user interface for account management and storage subscriptions.
+The CyxWiz website (cyxwiz.ai) serves as the primary user interface for account management and storage.
 
 ```
 +------------------------------------------------------------------------------+
@@ -198,39 +185,17 @@ The CyxWiz website (cyxwiz.com) serves as the primary user interface for account
 |                                                                                |
 |  1. SIGNUP/LOGIN                                                              |
 |  +------------------------------------------------------------------------+   |
-|  |  cyxwiz.com                                                             |   |
-|  |  +------------------+     +------------------+     +------------------+ |   |
-|  |  | Email/Password   | OR  | Wallet Connect   | OR  | Social OAuth     | |   |
-|  |  | Signup           |     | (Phantom/Solflare|     | (Google/GitHub)  | |   |
-|  |  +------------------+     +------------------+     +------------------+ |   |
+|  |  cyxwiz.ai                                                              |   |
+|  |  +------------------+                          +------------------+     |   |
+|  |  | Email/Password   |           OR             | Social OAuth     |     |   |
+|  |  | Signup           |                          | (Google/GitHub)  |     |   |
+|  |  +------------------+                          +------------------+     |   |
 |  +------------------------------------------------------------------------+   |
 |                                    |                                           |
 |                                    v                                           |
-|  2. WALLET SETUP                                                              |
+|  2. GATEWAY ALLOCATION                                                        |
 |  +------------------------------------------------------------------------+   |
-|  |  +------------------+     +------------------+     +------------------+ |   |
-|  |  | Generate New     |     | Import Existing  |     | View Balance     | |   |
-|  |  | Solana Wallet    |     | Wallet           |     | Buy CYXWIZ       | |   |
-|  |  +------------------+     +------------------+     +------------------+ |   |
-|  +------------------------------------------------------------------------+   |
-|                                    |                                           |
-|                                    v                                           |
-|  3. STORAGE SELECTION (Drive Storage Nav)                                     |
-|  +------------------------------------------------------------------------+   |
-|  |  +------------------+     +------------------+     +------------------+ |   |
-|  |  | Basic 10GB       |     | Pro 100GB        |     | Enterprise       | |   |
-|  |  | 5 CYXWIZ/mo      |     | 40 CYXWIZ/mo     |     | Custom Quote     | |   |
-|  |  +------------------+     +------------------+     +------------------+ |   |
-|  |                                                                         |   |
-|  |  [x] Monthly    [ ] Yearly (20% discount)                              |   |
-|  |                                                                         |   |
-|  |  [Subscribe with CYXWIZ]                                               |   |
-|  +------------------------------------------------------------------------+   |
-|                                    |                                           |
-|                                    v                                           |
-|  4. GATEWAY ALLOCATION                                                        |
-|  +------------------------------------------------------------------------+   |
-|  |  Gateway receives subscription:                                         |   |
+|  |  Gateway on first sign-in:                                              |   |
 |  |  - Creates user bucket (private)                                        |   |
 |  |  - Allocates storage quota                                              |   |
 |  |  - Generates API credentials                                            |   |
@@ -238,11 +203,11 @@ The CyxWiz website (cyxwiz.com) serves as the primary user interface for account
 |  +------------------------------------------------------------------------+   |
 |                                    |                                           |
 |                                    v                                           |
-|  5. DOWNLOADS                                                                 |
+|  3. DOWNLOADS                                                                 |
 |  +------------------------------------------------------------------------+   |
 |  |  +------------------+     +------------------+     +------------------+ |   |
 |  |  | CLI Tool         |     | Node Software    |     | SDK Docs         | |   |
-|  |  | (Windows/Mac/    |     | (For Miners)     |     | (Python/Rust/    | |   |
+|  |  | (Windows/Mac/    |     | (Storage nodes)  |     | (Python/Rust/    | |   |
 |  |  |  Linux)          |     |                  |     |  JavaScript)     | |   |
 |  |  +------------------+     +------------------+     +------------------+ |   |
 |  +------------------------------------------------------------------------+   |
@@ -284,7 +249,6 @@ The CyxWiz website (cyxwiz.com) serves as the primary user interface for account
 |  Bucket: my-private-bucket (Private)                                          |
 |  Used: 1.5 GB / 10 GB (15%)                                                   |
 |  Objects: 1                                                                   |
-|  Subscription: Basic (5 CYXWIZ/mo, renews Jan 15)                             |
 |                                                                                |
 +------------------------------------------------------------------------------+
 ```
@@ -835,46 +799,9 @@ User authentication and API key management.
 
 #### Login
 
-```http
-POST /api/v1/auth/login HTTP/1.1
-Host: gateway.cyxwiz.com
-Content-Type: application/json
-
-{
-  "email": "user@example.com",
-  "password": "secure-password"
-}
-```
-
-**Response:**
-```json
-{
-  "user": {
-    "id": "user-123",
-    "email": "user@example.com",
-    "wallet_address": "9aE8...xYz"
-  },
-  "tokens": {
-    "access_token": "eyJhbGciOiJIUzI1NiIs...",
-    "refresh_token": "dGhpcyBpcyBhIHJlZnJlc2...",
-    "expires_in": 3600
-  }
-}
-```
-
-#### Wallet Connect
-
-```http
-POST /api/v1/auth/wallet HTTP/1.1
-Host: gateway.cyxwiz.com
-Content-Type: application/json
-
-{
-  "wallet_address": "9aE8...xYz",
-  "signature": "base64-signature",
-  "message": "Sign in to CyxCloud at 2024-01-15T10:30:00Z"
-}
-```
+Users sign in at the CyxWiz API (`POST /api/auth/login` with email and
+password), not at the gateway. The gateway accepts that sign-in token as a
+Bearer token.
 
 #### API Key Management
 
@@ -956,7 +883,7 @@ Content-Type: application/json
 {
   "id": "node-abc123",
   "peer_id": "12D3KooWxxxxxx",
-  "type": "miner",
+  "type": "community",
   "status": "online",
   "grpc_address": "192.168.1.10:50051",
   "libp2p_address": "/ip4/192.168.1.10/tcp/4001",
@@ -976,11 +903,7 @@ Content-Type: application/json
     "write_latency_ms": 2.10,
     "throughput_mbps": 850
   },
-  "economics": {
-    "stake_amount": 1000,
-    "earnings_total": 5432,
-    "uptime_percent": 99.95
-  },
+  "uptime_percent": 99.95,
   "last_seen": "2024-01-15T10:30:00Z",
   "joined_at": "2023-06-01T00:00:00Z"
 }
@@ -992,17 +915,7 @@ Content-Type: application/json
 {
   "id": "user-123",
   "email": "user@example.com",
-  "wallet_address": "9aE8...xYz",
   "created_at": "2024-01-01T00:00:00Z",
-  "subscription": {
-    "plan": "pro",
-    "storage_limit_gb": 100,
-    "price_cyxwiz": 40,
-    "billing_period": "monthly",
-    "current_period_start": "2024-01-01T00:00:00Z",
-    "current_period_end": "2024-02-01T00:00:00Z",
-    "auto_renew": true
-  },
   "usage": {
     "storage_used_bytes": 53687091200,
     "bandwidth_used_bytes": 10737418240,
@@ -1065,9 +978,8 @@ message RegisterRequest {
 
 enum NodeType {
   NODE_TYPE_UNSPECIFIED = 0;
-  NODE_TYPE_MINER = 1;
-  NODE_TYPE_VOLUNTEER = 2;
-  NODE_TYPE_ENTERPRISE = 3;
+  NODE_TYPE_COMMUNITY = 1;
+  NODE_TYPE_ENTERPRISE = 2;
 }
 
 message NodeCapacity {
@@ -1422,7 +1334,6 @@ pub struct StorageStats {
 |  {                                                                            |
 |    "sub": "user-123",                                                         |
 |    "email": "user@example.com",                                               |
-|    "wallet": "9aE8...xYz",                                                    |
 |    "permissions": ["read", "write"],                                          |
 |    "exp": 1705320000,                                                         |
 |    "iss": "cyxcloud"                                                          |
@@ -1433,10 +1344,10 @@ pub struct StorageStats {
 |                                                                                |
 |  +--------+     +----------+     +----------+     +----------+               |
 |  | Node   |---->| Register |---->| Auth     |---->| Gateway  |               |
-|  |        |     | + Stake  |     | Token    |     |          |               |
+|  |        |     |          |     | Token    |     |          |               |
 |  +--------+     +----------+     +----------+     +----------+               |
 |       |              |                                  |                     |
-|       |   Ed25519    |   Verify Stake                   |   Mutual TLS        |
+|       |   Ed25519    |   Verify Owner                   |   Mutual TLS        |
 |       |   Signature  |   Issue Token                    |   + Token           |
 |                                                                                |
 +------------------------------------------------------------------------------+
@@ -1484,127 +1395,11 @@ pub struct StorageStats {
 |  Key Management Options:                                                      |
 |  ───────────────────────                                                      |
 |  1. Password-based (PBKDF2)                                                   |
-|  2. Hardware wallet (Ed25519 to X25519)                                       |
+|  2. Hardware security key (Ed25519 to X25519)                                 |
 |  3. KMS-managed (AWS KMS, GCP KMS)                                            |
 |  4. Self-managed (bring your own key)                                         |
 |                                                                                |
 +------------------------------------------------------------------------------+
-```
-
----
-
-## Token Economics & Payments
-
-### CYXWIZ Token Flow
-
-```
-+------------------------------------------------------------------------------+
-|                           Token Flow Diagram                                   |
-+------------------------------------------------------------------------------+
-|                                                                                |
-|                        +---------------------+                                 |
-|                        |      User Pays      |                                 |
-|                        |   (Storage + BW)    |                                 |
-|                        +---------+-----------+                                 |
-|                                  |                                             |
-|                                  v                                             |
-|                        +---------------------+                                 |
-|                        |   Payment Escrow    |                                 |
-|                        |   (Solana Program)  |                                 |
-|                        +---------+-----------+                                 |
-|                                  |                                             |
-|            +--------------------+|+--------------------+                       |
-|            |                     |                     |                       |
-|            v                     v                     v                       |
-|   +----------------+    +----------------+    +----------------+              |
-|   |  Storage Nodes |    |    Protocol    |    |   Community    |              |
-|   |     (85%)      |    |   Treasury     |    |     Fund       |              |
-|   |                |    |     (10%)      |    |     (5%)       |              |
-|   +----------------+    +----------------+    +----------------+              |
-|            |                     |                     |                       |
-|            v                     v                     v                       |
-|   +----------------+    +----------------+    +----------------+              |
-|   | Miner Rewards  |    |  Development   |    | Public Datasets|              |
-|   | (per chunk)    |    |  + Operations  |    | + Grants       |              |
-|   +----------------+    +----------------+    +----------------+              |
-|                                                                                |
-+------------------------------------------------------------------------------+
-```
-
-### Storage Pricing Tiers
-
-```
-+------------------------------------------------------------------------------+
-|                         Storage Pricing Tiers                                  |
-+------------------------------------------------------------------------------+
-|                                                                                |
-|  Plan         | Capacity | Monthly (CYXWIZ) | Yearly (20% off) | Features     |
-|  ─────────────|──────────|──────────────────|──────────────────|──────────────|
-|  Free         | 1 GB     | 0                | 0                | Public only  |
-|  Basic        | 10 GB    | 5                | 48               | Private      |
-|  Pro          | 100 GB   | 40               | 384              | + Sharing    |
-|  Team         | 500 GB   | 150              | 1,440            | + Teams      |
-|  Enterprise   | Custom   | Custom           | Custom           | + SLA        |
-|                                                                                |
-|  Additional Costs:                                                            |
-|  ─────────────────                                                            |
-|  • Bandwidth (egress): 0.001 CYXWIZ / GB                                      |
-|  • API requests: Free (first 1M/mo), then 0.0001 CYXWIZ / 1K                  |
-|  • Premium redundancy (8+8): +50% storage cost                                |
-|                                                                                |
-+------------------------------------------------------------------------------+
-```
-
-### Payment Processing
-
-```rust
-// Solana program for storage payments
-#[program]
-pub mod cyxcloud_payments {
-    use anchor_lang::prelude::*;
-
-    #[derive(Accounts)]
-    pub struct CreateSubscription<'info> {
-        #[account(mut)]
-        pub user: Signer<'info>,
-        #[account(init, payer = user, space = Subscription::SIZE)]
-        pub subscription: Account<'info, Subscription>,
-        #[account(mut)]
-        pub user_token_account: Account<'info, TokenAccount>,
-        #[account(mut)]
-        pub escrow_account: Account<'info, TokenAccount>,
-        pub token_program: Program<'info, Token>,
-        pub system_program: Program<'info, System>,
-    }
-
-    pub fn create_subscription(
-        ctx: Context<CreateSubscription>,
-        plan: SubscriptionPlan,
-        duration_months: u8,
-    ) -> Result<()> {
-        let subscription = &mut ctx.accounts.subscription;
-        subscription.user = ctx.accounts.user.key();
-        subscription.plan = plan;
-        subscription.start_time = Clock::get()?.unix_timestamp;
-        subscription.end_time = subscription.start_time + (duration_months as i64 * 30 * 24 * 3600);
-
-        // Transfer tokens to escrow
-        let amount = plan.price_per_month() * duration_months as u64;
-        token::transfer(
-            CpiContext::new(
-                ctx.accounts.token_program.to_account_info(),
-                Transfer {
-                    from: ctx.accounts.user_token_account.to_account_info(),
-                    to: ctx.accounts.escrow_account.to_account_info(),
-                    authority: ctx.accounts.user.to_account_info(),
-                },
-            ),
-            amount,
-        )?;
-
-        Ok(())
-    }
-}
 ```
 
 ---
@@ -1688,7 +1483,6 @@ pub mod cyxcloud_payments {
 | **Authentication** | | | |
 | | `AUTH_INVALID_TOKEN` | 401 | JWT token invalid or expired |
 | | `AUTH_INSUFFICIENT_PERMISSIONS` | 403 | Missing required permissions |
-| | `AUTH_WALLET_MISMATCH` | 403 | Wallet signature invalid |
 | **Storage** | | | |
 | | `STORAGE_BUCKET_NOT_FOUND` | 404 | Bucket does not exist |
 | | `STORAGE_OBJECT_NOT_FOUND` | 404 | Object does not exist |
@@ -1698,10 +1492,6 @@ pub mod cyxcloud_payments {
 | | `NETWORK_NO_NODES_AVAILABLE` | 503 | No storage nodes online |
 | | `NETWORK_QUORUM_FAILED` | 503 | Could not reach write quorum |
 | | `NETWORK_NODE_TIMEOUT` | 504 | Node did not respond |
-| **Payment** | | | |
-| | `PAYMENT_INSUFFICIENT_BALANCE` | 402 | Not enough CYXWIZ tokens |
-| | `PAYMENT_SUBSCRIPTION_EXPIRED` | 402 | Subscription has lapsed |
-| | `PAYMENT_TRANSACTION_FAILED` | 500 | Blockchain transaction failed |
 
 ### Error Response Format
 
@@ -1712,8 +1502,7 @@ pub mod cyxcloud_payments {
     "message": "Storage quota of 10 GB exceeded. Current usage: 10.5 GB",
     "details": {
       "quota_bytes": 10737418240,
-      "used_bytes": 11274289152,
-      "upgrade_url": "https://cyxwiz.com/upgrade"
+      "used_bytes": 11274289152
     },
     "request_id": "req-abc123",
     "timestamp": "2024-01-15T10:30:00Z"
@@ -1751,11 +1540,6 @@ jwt_secret = "your-secret-key"
 jwt_expiry_seconds = 3600
 api_key_prefix = "cyxk_"
 
-[blockchain]
-solana_rpc_url = "https://api.mainnet-beta.solana.com"
-cyxwiz_token_mint = "CYXWiz..."
-escrow_program_id = "CYXESC..."
-
 [logging]
 level = "info"
 format = "json"
@@ -1768,7 +1552,7 @@ format = "json"
 
 [node]
 id = "node-abc123"
-type = "miner"  # miner | volunteer | enterprise
+type = "community"  # community | enterprise
 
 [storage]
 path = "/data/chunks"
@@ -1788,10 +1572,6 @@ bootstrap_peers = [
 url = "https://gateway.cyxwiz.com"
 auth_token = "node-auth-token"
 
-[economics]
-stake_wallet = "9aE8...xYz"
-payout_address = "8bF9...aBc"
-
 [logging]
 level = "info"
 ```
@@ -1806,7 +1586,6 @@ level = "info"
 | `DATABASE_URL` | - | PostgreSQL connection string |
 | `REDIS_URL` | - | Redis connection string |
 | `JWT_SECRET` | - | JWT signing secret |
-| `SOLANA_RPC_URL` | - | Solana RPC endpoint |
 | `NODE_ID` | `node-1` | Unique node identifier |
 | `STORAGE_PATH` | `/data/chunks` | Chunk storage directory |
 

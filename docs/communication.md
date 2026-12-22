@@ -1,9 +1,7 @@
 # CyxCloud Communication Architecture
 
-> Note: the Solana integration (the gateway and node `blockchain` build feature) was removed on 2026-11-04. Solana and on-chain parts of this document are historical.
-
 This document describes the complete communication flow between all CyxCloud components:
-- Storage Nodes (miners)
+- Storage Nodes
 - Gateway (central coordinator)
 - CLI (command-line interface)
 - Website (web frontend)
@@ -15,7 +13,7 @@ This document describes the complete communication flow between all CyxCloud com
 
 | Service | Port | Protocol | Purpose |
 |---------|------|----------|---------|
-| **CyxWiz API** | 3002 | HTTP REST | User auth, machine registration, wallets |
+| **CyxWiz API** | 3002 | HTTP REST | User auth, machine registration |
 | **Gateway (HTTP)** | 8080 | HTTP/S3/WS | S3-compatible API, health, auth, WebSocket |
 | **Gateway (gRPC)** | 50052 | gRPC | Node registration, data streaming |
 | **Storage Node gRPC** | 50051 | gRPC | Chunk storage/retrieval |
@@ -44,7 +42,7 @@ This document describes the complete communication flow between all CyxCloud com
             ▼                       ▼                       ▼
     ┌───────────────┐       ┌───────────────┐       ┌───────────────┐
     │ Storage Node  │       │    Gateway    │       │   Website /   │
-    │   (Miner)     │       │ (8080/50052)  │       │     CLI       │
+    │   (Node)      │       │ (8080/50052)  │       │     CLI       │
     └───────┬───────┘       └───────┬───────┘       └───────┬───────┘
             │                       │                       │
             │      ┌────────────────┼────────────────┐      │
@@ -67,7 +65,7 @@ CyxCloud uses a two-stage authentication model:
 
 1. **Stage 1: CyxWiz API Login (Port 3002)**
    - User/Node logs in with email/password
-   - Receives JWT token + user info (wallet address, etc.)
+   - Receives JWT token + user info (id, email, username)
 
 2. **Stage 2: Gateway Authentication (Port 50052)**
    - Uses JWT token from Stage 1
@@ -77,7 +75,7 @@ CyxCloud uses a two-stage authentication model:
 ### Authentication Flow Diagram
 
 ```
-  STORAGE MINERS (Node)                           USERS (CLI/Website)
+  STORAGE NODES                                   USERS (CLI/Website)
   ──────────────────────                          ────────────────────
 
   ┌─────────────┐                                 ┌─────────────┐
@@ -90,7 +88,6 @@ CyxCloud uses a two-stage authentication model:
   │                    CyxWiz API (Port 3002)                        │
   │  POST /api/auth/login  →  Returns JWT token + User info          │
   │  - user_id, email, username                                      │
-  │  - cyx_wallet (public_key), external_wallet                      │
   └─────────────────────────────────────────────────────────────────┘
         │                                                │
         │ JWT Token                                      │ JWT Token
@@ -129,7 +126,7 @@ CyxCloud uses a two-stage authentication model:
 
 ---
 
-## Storage Miner (Node) Flow
+## Storage Node Flow
 
 ### Complete Node Startup Sequence
 
@@ -149,7 +146,7 @@ Node Startup:
 │    - Non-interactive: Use CYXWIZ_EMAIL/CYXWIZ_PASSWORD env vars  │
 │                                                                  │
 │    POST /api/auth/login                                          │
-│    Response: { token, user: { id, wallet, ... } }                │
+│    Response: { token, user: { id, email, username, ... } }       │
 └──────────────────────────────────────────────────────────────────┘
                               │
                               ▼
@@ -170,7 +167,7 @@ Node Startup:
 │ 4. GATEWAY REGISTRATION (Gateway gRPC - Port 50052)              │
 │    Use JWT token from Step 2                                     │
 │    NodeService.RegisterNode()                                    │
-│    - Node ID, capacity, region, wallet address                   │
+│    - Node ID, capacity, region                                   │
 │                                                                  │
 │    >>> GATEWAY RESERVES 2GB FROM NODE STORAGE <<<                │
 └──────────────────────────────────────────────────────────────────┘
@@ -309,12 +306,6 @@ storage_allocatable = storage_total - storage_reserved
 utilization_percent = storage_used / storage_allocatable * 100
 ```
 
-### Payment Implications
-
-- Miners are **paid for reserved storage** even though it's not user data
-- This incentivizes nodes to maintain system health
-- Payment formula: `payment = (user_storage + reserved_storage) * rate`
-
 ---
 
 ## CLI User Flow
@@ -398,8 +389,8 @@ cyxcloud upload myfile.dat --bucket mybucket
 
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
-| `/api/v1/auth/challenge` | POST | Get wallet sign challenge |
-| `/api/v1/auth/wallet` | POST | Verify wallet signature |
+| `/api/v1/auth/me` | GET | The signed-in user |
+| `/api/v1/auth/api-keys` | POST | Create an API key |
 | `/s3/{bucket}` | GET | List objects |
 | `/s3/{bucket}/{key}` | GET/PUT/DELETE | Object operations |
 | `/ws` | WebSocket | Real-time updates |
@@ -522,9 +513,6 @@ const ws = new WebSocket("ws://gateway:8080/ws?topics=file,cluster");
 | `JWT_SECRET` | random | Shared with CyxWiz API |
 | `JWT_SKIP_ISSUER_VALIDATION` | `false` | Leave off: `JWT_ACCEPTED_ISSUERS` already accepts the CyxWiz API. Even when on, a token without a `jti` is accepted only from issuer `cyxwiz-api` |
 | `JWT_ACCEPTED_ISSUERS` | `cyxwiz-api` | Comma-separated list |
-| `SOLANA_RPC_URL` | `https://api.devnet.solana.com` | Blockchain RPC |
-| `ENABLE_BLOCKCHAIN` | `false` | Enable Solana integration |
-| `GATEWAY_KEYPAIR_PATH` | - | Solana authority keypair |
 
 ### CLI
 
@@ -547,8 +535,7 @@ const ws = new WebSocket("ws://gateway:8080/ws?topics=file,cluster");
   "nbf": 1699900000,
   "jti": "unique-token-id",
   "user_type": "user|node|api_key",
-  "typ": "access|refresh|node|api_key",
-  "wallet": "optional-solana-pubkey",
+  "typ": "access|node|api_key",
   "permissions": ["storage:read", "storage:write"]
 }
 ```
@@ -576,60 +563,8 @@ const ws = new WebSocket("ws://gateway:8080/ws?topics=file,cluster");
 | Token Type | Lifetime | Use Case |
 |------------|----------|----------|
 | Access | 1 hour | Short-lived user sessions |
-| Refresh | 7 days | Token renewal |
 | Node | 24 hours | Node authentication |
 | API Key | 1 year | Long-lived programmatic access |
-
----
-
-## Payment Flow
-
-### Storage Payment Model
-
-```
-┌──────────────────────────────────────────────────────────────────┐
-│                     PAYMENT ARCHITECTURE                          │
-└──────────────────────────────────────────────────────────────────┘
-
-  User uploads data
-        │
-        ▼
-  ┌─────────────────────────────────────────────────────────────────┐
-  │  1. Check quota (blockchain subscription)                       │
-  │     - storage_quota_bytes vs storage_used_bytes                 │
-  │     - Reject if quota exceeded                                  │
-  └─────────────────────────────────────────────────────────────────┘
-        │
-        ▼
-  ┌─────────────────────────────────────────────────────────────────┐
-  │  2. Store data (distributed across nodes)                       │
-  │     - Erasure coding (10 data + 4 parity shards)                │
-  │     - Record locations in metadata DB                           │
-  └─────────────────────────────────────────────────────────────────┘
-        │
-        ▼
-  ┌─────────────────────────────────────────────────────────────────┐
-  │  3. Update blockchain usage                                     │
-  │     - Increment storage_used_bytes                              │
-  │     - Add bandwidth_used_bytes                                  │
-  └─────────────────────────────────────────────────────────────────┘
-        │
-        ▼
-  ┌─────────────────────────────────────────────────────────────────┐
-  │  4. Epoch reward calculation (Gateway → Blockchain)             │
-  │     - Calculate node contribution                               │
-  │     - Allocate rewards: 90% node, 10% platform                  │
-  └─────────────────────────────────────────────────────────────────┘
-```
-
-### Subscription Plans
-
-| Plan | Storage | Bandwidth | Price/Month |
-|------|---------|-----------|-------------|
-| Free | 5 GB | 10 GB | $0 |
-| Starter | 100 GB | 500 GB | $9.99 |
-| Pro | 1 TB | 5 TB | $49.99 |
-| Enterprise | Custom | Custom | Contact |
 
 ---
 
@@ -745,8 +680,7 @@ wscat -c "ws://localhost:8080/ws?topics=file,cluster"
 ## Future Enhancements
 
 1. ~~**CLI Authentication**: Add `cyxcloud login` command with token persistence~~ ✅ DONE
-2. ~~**Wallet Login**: Solana wallet signature authentication~~ ✅ NOT NEEDED (wallet included in user profile on login)
-3. **Real-time Sync**: Bi-directional file sync via WebSocket
-4. **Mobile SDK**: iOS/Android libraries for storage access
-5. **Multi-region**: Cross-datacenter replication
-6. **Encryption**: Client-side encryption before upload
+2. **Real-time Sync**: Bi-directional file sync via WebSocket
+3. **Mobile SDK**: iOS/Android libraries for storage access
+4. **Multi-region**: Cross-datacenter replication
+5. **Encryption**: Client-side encryption before upload
